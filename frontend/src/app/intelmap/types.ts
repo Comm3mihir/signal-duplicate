@@ -51,7 +51,7 @@ export type Infrastructure = {
     cache_hits: number; fallback_attempts: number; input_tokens: number | null; output_tokens: number | null; local_budget_remaining: number | null;
   }[];
 };
-export const label = (value: string) => value.replaceAll("_", " ");
+export const label = (value: string) => value === "disconfirmed" ? "contradicted" : value.replaceAll("_", " ");
 export const day = (value: string) => value.slice(0, 10);
 export const percent = (value: number) => `${(value * 100).toFixed(0)}%`;
 

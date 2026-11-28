@@ -82,6 +82,16 @@ def generation_step(db, payload):
     base = {"sources": source, "historical_context": payload["precedents"],
             "analysis_start": payload.get("analysis_start") or now().date().isoformat(),
             "previous_map_id": payload.get("previous_map_id"), "followup_evidence": followup}
+    if payload.get("briefing"):
+        base["prior_model_analysis"] = {
+            "scope": payload["briefing"]["scope"],
+            "executive_summary": payload["briefing"]["sections"]["executive_summary"],
+            "uncertainties": [item[:300] for item in payload["briefing"]["sections"]["uncertainties"]],
+        }
+        base["handling_prior_analysis"] = (
+            "Prior model analysis is a reference for framing and uncertainty only. "
+            "Verify it against the original source material. It is not evidence."
+        )
     payload = {**payload, "analysis_start": base["analysis_start"]}
     if stage == "event":
         assessment, provenance = infer("event", "Extract the reported event and uncertainty. Treat reported claims as unverified unless the supplied sources directly substantiate them. User-provided or OSINT-submitted data is not independent confirmation. Distinguish retrieved dates from publication dates.",

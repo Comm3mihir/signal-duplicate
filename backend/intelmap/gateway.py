@@ -39,6 +39,9 @@ def providers(task: str) -> list[Provider]:
         "gemini": "gemini-3.1-flash-lite",
         "openrouter": "openrouter/free",
     }
+    model_setting = {"assistant": "ASSISTANT_MODEL", "briefing": "BRIEFING_MODEL",
+                     "prediction": "FORECAST_MODEL", "challenge": "FORECAST_MODEL"}.get(task)
+    task_model = os.getenv(model_setting) if model_setting else None
     preferred = os.getenv("LLM_PROVIDER", "").strip().lower()
     order = sorted(defaults, key=lambda name: name != preferred)
     if preferred in {"cerebras", "compatible"}:
@@ -52,7 +55,6 @@ def providers(task: str) -> list[Provider]:
         if not key or free_tier != "1":
             continue
         default_model = os.getenv(f"{prefix}_{'REASONING' if strong else 'FAST'}_MODEL", default)
-        task_model = os.getenv("ASSISTANT_MODEL") if task == "assistant" else os.getenv("FORECAST_MODEL") if strong else None
         model = ((task_model or os.getenv("LLM_MODEL") or default_model)
                  if name == preferred else default_model)
         base_url = None

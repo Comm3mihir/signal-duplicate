@@ -55,7 +55,11 @@ export default function IntelMapPage() {
     const signal = params.get("signal");
     if (signal) { setSignalId(signal); setInputMode("signal"); }
     if (articleId) setChecked([articleId]);
-    if (initialMap) { setMapId(initialMap); setView("Explore"); }
+    if (initialMap) {
+      setMapId(initialMap);
+      setSelected(params.get("node") || "event");
+      setView("Explore");
+    }
   }, []);
 
   useEffect(() => {

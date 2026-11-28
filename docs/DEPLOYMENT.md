@@ -68,3 +68,20 @@ additional identity layer.
 Confirm the current website carries the right public backend origin, the protected endpoints return
 401 without credentials after configuration, and a genuine provider round-trip returns a cited
 answer. Set preview origins in Render CORS before testing browser requests.
+
+## Article briefings and index ticker
+
+Deploy the backend before the frontend. Keep the scheduler active for RSS and quote refreshes
+and for IntelMap generation and evidence matching. Enable analyst access and an eligible hosted
+LLM on Render. Optional `BRIEFING_MODEL` and `SIGNAL_BRIEFING_PER_HOUR` settings are documented
+in [AI providers](AI_PROVIDERS.md). The update uses the existing intelligence record, archived
+article, inference and IntelMap tables. No new schema migration is required on an initialized
+deployment. The initial snapshot may lack index quotes and thumbnails until its next refresh.
+
+The ticker uses Yahoo Finance's public chart feed for the seven indices. It needs no API key
+and is treated as delayed. The public feed has no published quota or service-level commitment.
+It can rate-limit or restrict traffic from particular hosts. SIGNAL makes at most one request
+per index per refresh, reuses the persisted snapshot for at least ten minutes, and shows the
+previous successful quote as stale if a refresh fails. The scheduled workflow refreshes every
+15 minutes. Check the ticker from Render after deploying, and confirm that feed access and
+display are permitted for your deployment. [Yahoo Finance data coverage](https://help.yahoo.com/kb/SLN2310.html)

@@ -27,16 +27,17 @@ npm run dev:frontend
 
 In a hosted browser, the frontend uses the [SIGNAL Render API](https://signal-intelligence-engine.onrender.com)
 by default. Set `NEXT_PUBLIC_API_URL` to a different backend origin before building to override it.
-For local use, the frontend proxies requests to `http://127.0.0.1:8000` by default. Set
-`SIGNAL_BACKEND_URL` before starting the dev server or creating a local production build to
-use a different proxy target. The backend defaults to
+The local development server proxies requests to `http://127.0.0.1:8000` by default.
+Set `SIGNAL_BACKEND_URL` to choose a proxy target before starting the dev server or building
+for local production use. The backend defaults to
 `signal.sqlite3`. Set `DATABASE_URL=sqlite:///./signal.db` explicitly to open the legacy local database.
 Set `SIGNAL_SEED_DEMO=1` before starting the backend to enable the AuraTech example.
 
 ### Geopolitical workstation
 
 The primary navigation is **Overview**, **OSINT Ingestion**, **IntelMap**, and **Assistant**.
-Generate an IntelMap from a news card, saved OSINT record, external HTTPS article, or manual event.
+Open a news card to read its source and generate an intelligence briefing or IntelMap.
+You can also generate an IntelMap from a saved OSINT record, external HTTPS article, or manual event.
 The Assistant uses a hosted model with conversation history and citations to matching SIGNAL records.
 Forecasts show their assumptions, evidence, model provenance, and uncertainty.
 

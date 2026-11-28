@@ -18,6 +18,7 @@ import requests
 from sqlalchemy.orm import Session
 
 from backend.models.database import IntelligenceRecord
+from backend.research.market_ticker import INDICES, fetch_quote
 
 
 FEEDS = {
@@ -115,6 +116,23 @@ def article_date(value: str) -> datetime:
     return parsed.replace(tzinfo=parsed.tzinfo or timezone.utc).astimezone(timezone.utc)
 
 
+def feed_thumbnail(item) -> str | None:
+    for node in item.iter():
+        tag = node.tag.rsplit("}", 1)[-1]
+        if tag == "thumbnail" or (
+            tag in {"content", "enclosure"} and
+            (node.get("medium") == "image" or node.get("type", "").startswith("image/"))
+        ):
+            url = node.get("url", "").strip()
+            try:
+                parsed = urlsplit(url)
+                if parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password:
+                    return url
+            except ValueError:
+                continue
+    return None
+
+
 def parse_feed(xml: str, publisher: str, now: datetime) -> list[dict]:
     root = ElementTree.fromstring(xml)
     articles = {}
@@ -137,7 +155,7 @@ def parse_feed(xml: str, publisher: str, now: datetime) -> list[dict]:
         articles[url] = {
             "id": hashlib.sha256(url.encode()).hexdigest()[:24],
             "title": title, "url": url, "publisher": publisher, "excerpt": excerpt,
-            "published_at": published.isoformat(),
+            "published_at": published.isoformat(), "thumbnail_url": feed_thumbnail(item),
             "regions": [name for name, match in REGIONS.items() if re.search(rf"\b(?:{match})(?!\w)", haystack, re.I)],
             "topics": [name for name, match in TOPICS.items() if re.search(rf"\b(?:{match})\b", haystack, re.I)],
         }
@@ -313,8 +331,10 @@ def refresh(db: Session) -> dict:
         jobs["FRED"] = lambda: fred_prices(now)
         for symbol in STOCKS:
             jobs[symbol] = lambda symbol=symbol: [stock_prices(symbol, now)]
+        for symbol in INDICES:
+            jobs[symbol] = lambda symbol=symbol: [fetch_quote(download, symbol)]
         sources = {}
-        with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+        with ThreadPoolExecutor(max_workers=8) as pool:
             futures = {name: pool.submit(job) for name, job in jobs.items()}
             for name, future in futures.items():
                 try:
@@ -325,7 +345,7 @@ def refresh(db: Session) -> dict:
                         recent.update({a["url"]: a for a in rows})
                         rows = sorted(recent.values(), key=lambda a: a["published_at"], reverse=True)[:120]
                     sources[name] = {"status": "ok", "updated_at": now.isoformat(), "rows": rows}
-                except (requests.RequestException, ValueError, KeyError, IndexError, TypeError, ZoneInfoNotFoundError, ElementTree.ParseError):
+                except (requests.RequestException, ValueError, KeyError, IndexError, TypeError, OverflowError, ZoneInfoNotFoundError, ElementTree.ParseError):
                     old = old_sources.get(name, {})
                     sources[name] = {"status": "stale" if old.get("rows") else "unavailable",
                                      "updated_at": old.get("updated_at"), "rows": old.get("rows", [])}

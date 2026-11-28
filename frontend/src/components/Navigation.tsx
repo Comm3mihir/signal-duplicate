@@ -1,5 +1,6 @@
 "use client";
 
+import WorldClocks from "./WorldClocks";
 import { apiUrl } from "@/lib/api-url";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -8,26 +9,12 @@ import { useState, useEffect } from "react";
 export default function Navigation() {
   const pathname = usePathname();
   const [backendStatus, setBackendStatus] = useState<"CHECKING" | "ONLINE" | "OFFLINE">("CHECKING");
-  const [utcTime, setUtcTime] = useState<string>("");
 
   useEffect(() => {
-    // Live UTC Clock
-    const tick = () => {
-      const d = new Date();
-      const hh = String(d.getUTCHours()).padStart(2, '0');
-      const mm = String(d.getUTCMinutes()).padStart(2, '0');
-      const ss = String(d.getUTCSeconds()).padStart(2, '0');
-      setUtcTime(`${hh}:${mm}:${ss}`);
-    };
-    tick();
-    const interval = setInterval(tick, 1000);
-
-    // Health check
     fetch(apiUrl("/"))
       .then((res) => (res.ok ? setBackendStatus("ONLINE") : setBackendStatus("OFFLINE")))
       .catch(() => setBackendStatus("OFFLINE"));
 
-    return () => clearInterval(interval);
   }, []);
 
   const navItems = [
@@ -58,12 +45,12 @@ export default function Navigation() {
           {/* Navigation Items */}
           <nav className="flex order-last w-full overflow-x-auto lg:order-none lg:w-auto items-center gap-0.5">
             {navItems.map((item) => {
-              const isActive = pathname === item.href;
+              const isActive = pathname === item.href || (item.href === "/" && pathname.startsWith("/articles/"));
               return (
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`font-mono text-[11.5px] tracking-[0.05em] px-3.5 py-2 relative transition-colors ${
+                  className={`font-mono text-[11.5px] tracking-[0.05em] whitespace-nowrap px-3.5 py-2 relative transition-colors ${
                     isActive ? "text-paper" : "text-paper-dim hover:text-paper"
                   }`}
                 >
@@ -78,10 +65,8 @@ export default function Navigation() {
 
           {/* Status & Clock */}
           <div className="flex items-center gap-4">
-            <span className="hidden sm:inline font-mono text-[11px] text-paper-dim tracking-[0.03em]">
-              UTC <b className="text-paper font-medium">{utcTime || "00:00:00"}</b>
-            </span>
-            <span className={`flex items-center gap-1.5 font-mono text-[10.5px] border border-line px-2.5 py-1 ${backendStatus === "ONLINE" ? "text-confirmed" : "text-caution"}`}>
+            <WorldClocks />
+            <span className={`flex items-center gap-1.5 whitespace-nowrap font-mono text-[10.5px] border border-line px-2.5 py-1 ${backendStatus === "ONLINE" ? "text-confirmed" : "text-caution"}`}>
               <span className="w-1.5 h-1.5 rounded-full bg-current" />
               API {backendStatus}
             </span>

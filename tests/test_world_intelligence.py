@@ -11,15 +11,17 @@ NOW = datetime(2026, 11, 26, 12, tzinfo=timezone.utc)
 
 
 def test_news_market_and_saved_forecast(monkeypatch):
-    feed = """<rss><channel><item>
+    feed = """<rss xmlns:media="http://search.yahoo.com/mrss/"><channel><item>
       <title>Japan announces new semiconductor export controls</title>
       <link>https://example.org/japan#section</link>
+      <media:thumbnail url="https://cdn.example.org/japan.jpg"/>
       <pubDate>Tue, 24 Nov 2026 18:00:00 GMT</pubDate>
       <description>&lt;p&gt;Tokyo updated its chip policy.&lt;/p&gt;</description>
       </item><item><title>Bad URL</title><link>javascript:alert(1)</link>
       <pubDate>Tue, 24 Nov 2026 18:00:00 GMT</pubDate></item></channel></rss>"""
     first, = world.parse_feed(feed, "Publisher A", NOW)
     assert first["url"] == "https://example.org/japan"
+    assert first["thumbnail_url"] == "https://cdn.example.org/japan.jpg"
     assert first["excerpt"] == "Tokyo updated its chip policy."
     assert first["regions"] == ["Japan"]
     second = {**first, "id": "second", "url": "https://example.net/japan", "publisher": "Publisher B"}
@@ -58,3 +60,27 @@ def test_news_market_and_saved_forecast(monkeypatch):
         assert refreshed["sources"]["Publisher A"]["status"] == "stale"
         assert refreshed["events"][0]["forecast"] == original
         assert world.list_forecasts(db) == [original]
+
+
+def test_ticker_uses_previous_exchange_session_and_preserves_unavailable_slots():
+    import json
+
+    from backend.research.market_ticker import INDICES, fetch_quote, ticker_view
+
+    opened = int(datetime(2026, 11, 25, 14, 30, tzinfo=timezone.utc).timestamp())
+    data = {"chart": {"result": [{
+        "meta": {"symbol": "^GSPC", "instrumentType": "INDEX", "regularMarketPrice": 105,
+                 "regularMarketTime": opened + 1800, "exchangeTimezoneName": "America/New_York"},
+        "timestamp": [opened - 86400, opened],
+        "indicators": {"quote": [{"close": [100, 104]}]},
+    }]}}
+    result = fetch_quote(lambda *_: json.dumps(data), "^GSPC")
+    assert round(result["change_pct"], 4) == 5
+    cached = {"sources": {"^GSPC": {"status": "stale", "rows": [result], "updated_at": NOW.isoformat()}}}
+    ticker = ticker_view(cached)
+    assert ticker["last_success_at"] == NOW.isoformat()
+    assert [row["symbol"] for row in ticker["entries"]] == list(INDICES)
+    assert ticker["entries"][0]["status"] == "stale"
+    assert ticker["entries"][0]["value"] == 105
+    assert ticker["entries"][1]["status"] == "unavailable"
+    assert ticker["entries"][1]["value"] is None
