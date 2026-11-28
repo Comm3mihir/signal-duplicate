@@ -142,7 +142,7 @@ def message(req: Turn, db: Session = Depends(analyst)):
         answer, provenance = infer(
             "assistant",
             "Answer the analyst's geopolitical question using the conversation and retrieved SIGNAL records. "
-            "Use Markdown. Discuss general historical or geopolitical context if useful, explicitly labeled as model "
+            "Use Markdown headings to separate source reporting and analytical inference when both are present. Discuss general historical or geopolitical context if useful, explicitly labeled as model "
             "analysis when the supplied archive does not substantiate it. Never invent quotes, citations, or time-sensitive "
             "facts. Cite supported factual claims using the exact supplied article IDs in citations. A manual submission "
             "is an unverified claim. A forecast is an uncertain estimate. Identify critical evidence gaps. "

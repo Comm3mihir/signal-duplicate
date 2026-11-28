@@ -29,3 +29,25 @@ The matching stage evaluates only bounded candidates from active forecast terms,
 vectors. An LLM may classify and propose a material revision. An analyst records terminal truth
 values against the original criteria. For individual forecast definitions and evaluation, see
 [Forecasting methodology](FORECASTING_METHODOLOGY.md).
+
+## Article workflow
+
+Overview links to the archived source by article ID. RSS image metadata is optional. The article
+page shows available publisher material and a separately labelled, cached hosted-model briefing.
+Briefings are stored under the article ID in the existing intelligence records. The model sees
+the headline and locally available excerpt or text, and the page shows that scope. An analyst can
+start generation from the same page, where the existing branching graph appears after publication.
+The existing Explore view opens the selected scenario for rationale, time horizons, evidence
+and review. The existing candidate matcher, verification queue, revisions and resolution rules
+apply to these scenarios.
+
+One durable generation job is keyed to each article briefing. The worker receives a bounded
+extract of the briefing and the original source. The extract can inform framing and gaps.
+Evidence references are still validated against the archived articles. Browser closure does not
+interrupt the scheduled worker.
+
+Validation uses an isolated test database. The article lifecycle test exercises protected
+generation, cache reuse, snapshot-independent article retrieval, job deduplication, worker
+stages and persisted branching forecasts with controlled provider responses. The market tests
+cover daily comparison, last-good data and missing quotes. Run `python -m pytest -q` in the
+repository root and `npm ci && npm run build` in `frontend/`.

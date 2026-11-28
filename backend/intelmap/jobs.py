@@ -24,8 +24,12 @@ def archive_articles(db, snapshot: dict):
     articles = {a["id"]: a for event in snapshot.get("events", []) for a in event["articles"]}
     if not articles:
         return
-    known = set(db.scalars(db.query(Article.id).filter(Article.id.in_(articles)).statement))
-    for article_id in articles.keys() - known:
+    known = {row.id: row for row in db.query(Article).filter(Article.id.in_(articles))}
+    for article_id, row in known.items():
+        thumbnail = articles[article_id].get("thumbnail_url")
+        if thumbnail and not row.data.get("thumbnail_url"):
+            row.data = {**row.data, "thumbnail_url": thumbnail}
+    for article_id in articles.keys() - known.keys():
         data = articles[article_id]
         article = Article(id=article_id, published_at=article_date(data["published_at"]),
                           fingerprint=unique_article_key(data), data=data)
@@ -45,11 +49,12 @@ def queue_matches(db, article):
                              payload={"article_id": article.id, "forecast_id": fid}))
 
 
-def queue_generation(db, articles: list[Article], previous_map_id: str | None = None) -> Job:
+def queue_generation(db, articles: list[Article], previous_map_id: str | None = None,
+                     briefing: dict | None = None) -> Job:
     source = sorted((context(article) for article in articles), key=lambda a: a["id"])
     ids = [article["id"] for article in source]
     map_id = (fingerprint("intelmap:regenerate", previous_map_id, ids)
-              if previous_map_id else fingerprint("intelmap:v1", ids))[:32]
+              if previous_map_id else fingerprint("intelmap:briefing:v1" if briefing else "intelmap:v1", ids))[:32]
     key = fingerprint("generate", map_id)
     job = db.get(Job, key)
     if job:
@@ -67,6 +72,7 @@ def queue_generation(db, articles: list[Article], previous_map_id: str | None = 
     add_once(db, Job(id=key, kind="generate", priority=10, payload={
         "stage": "event", "map_id": map_id, "source": source, "previous_map_id": previous_map_id,
         "precedents": historical_candidates(db, source), "followup": related,
+        **({"briefing": briefing} if briefing else {}),
     }))
     db.commit()
     return db.get(Job, key)

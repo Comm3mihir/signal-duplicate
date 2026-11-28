@@ -3,6 +3,8 @@
 import { apiUrl } from "@/lib/api-url";
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import ArticleImage from "@/components/ArticleImage";
+import MarketTicker, { type Ticker } from "@/components/MarketTicker";
 
 type Article = {
   id: string;
@@ -11,6 +13,9 @@ type Article = {
   url: string;
   excerpt: string;
   published_at: string;
+  thumbnail_url?: string | null;
+  regions: string[];
+  topics: string[];
 };
 
 type Forecast = {
@@ -26,18 +31,10 @@ type Forecast = {
   evidence: Pick<Article, "title" | "publisher" | "url">[];
 };
 
-type Market = {
-  symbol: string;
-  name: string;
-  currency: string | null;
-  source_url: string;
-  observations: { date: string; close: number }[];
-};
-
 type Intelligence = {
   refreshed_at: string;
   sources: { name: string; kind: string; status: string; updated_at: string | null }[];
-  markets: Market[];
+  market_ticker?: Ticker;
   events: {
     id: string;
     articles: Article[];
@@ -137,7 +134,7 @@ export default function Dashboard() {
     <div className="space-y-8">
       <header className="border border-line bg-panel-2 p-6 sm:p-8">
         <h1 className="font-display text-3xl font-bold text-paper">World Intelligence</h1>
-        <p className="mt-2 text-paper-dim">International reporting, daily market closes, and evidence-linked 14-day scenarios.</p>
+        <p className="mt-2 text-paper-dim">International reporting, global market indices, and evidence-linked scenarios.</p>
         <Link href="/signals" className="mt-4 inline-block text-sm text-signal hover:underline">Open enterprise signal workspace →</Link>
       </header>
 
@@ -148,7 +145,7 @@ export default function Dashboard() {
         <section aria-label="Source status" className="border border-line bg-panel p-4">
           <p className="font-mono text-xs text-paper-dim">Last checked {utc(data.refreshed_at)}</p>
           <ul className="mt-2 flex flex-wrap gap-x-5 gap-y-2 text-xs">
-            {data.sources.map(source => (
+            {data.sources.filter(source => source.kind === "news").map(source => (
               <li key={source.name} className={source.status === "ok" ? "text-confirmed" : "text-caution"}>
                 {source.name} · {source.status === "ok" ? "Available" : source.status}
                 {source.updated_at && source.status === "stale" && ` · ${utc(source.updated_at)}`}
@@ -157,28 +154,7 @@ export default function Dashboard() {
           </ul>
         </section>
 
-        <section aria-labelledby="markets-title">
-          <h2 id="markets-title" className="mb-3 font-display text-xl font-semibold text-paper">Market closes</h2>
-          {data.markets.length === 0 && <p className="text-paper-dim">Market data unavailable.</p>}
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-            {data.markets.map(market => {
-              const latest = market.observations[market.observations.length - 1];
-              const prior = market.observations[market.observations.length - 2];
-              const change = (latest.close / prior.close - 1) * 100;
-              return (
-                <div key={market.symbol} className="border border-line bg-panel p-4">
-                  <a href={market.source_url} target="_blank" rel="noreferrer" className="text-sm text-paper hover:text-signal">{market.name} ↗</a>
-                  <p className="mt-2 font-mono text-lg text-paper">
-                    {latest.close.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                    {market.currency && <span className="ml-1 text-xs text-paper-faint">{market.currency}</span>}
-                  </p>
-                  <p className={change < 0 ? "text-sm text-alert" : "text-sm text-confirmed"}>{signed(change)}%</p>
-                  <p className="mt-1 font-mono text-xs text-paper-faint">{latest.date}</p>
-                </div>
-              );
-            })}
-          </div>
-        </section>
+        <MarketTicker ticker={data.market_ticker} />
 
         <section aria-labelledby="events-title">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -192,67 +168,69 @@ export default function Dashboard() {
             </label>
           </div>
           {events.length === 0 && <p className="text-paper-dim">No recent articles available for this view.</p>}
-          <div className="space-y-3">
+          {events.length > 0 && <div className="divide-y divide-line !rounded-2xl border border-line bg-panel">
             {events.map(event => {
               const lead = event.articles[0];
-              const publishers = new Set(event.articles.map(article => article.publisher)).size;
               return (
-                <article key={event.id} id={`event-${event.id}`} className="scroll-mt-28 border border-line bg-panel p-5">
-                  <p className="mb-2 font-mono text-xs text-paper-faint">
-                    {[utc(lead.published_at), ...event.regions, ...event.topics].join(" · ")}
-                  </p>
-                  <h3 className="font-display text-lg font-semibold text-paper">
-                    <a href={lead.url} target="_blank" rel="noreferrer" className="hover:text-signal">{lead.title} ↗</a>
-                  </h3>
-                  {lead.excerpt && <p className="mt-2 text-sm text-paper-dim">{lead.excerpt}</p>}
-                  <p className="mt-2 text-xs text-paper-dim">{lead.publisher} · {event.articles.length} {event.articles.length === 1 ? "report" : "reports"} from {publishers} {publishers === 1 ? "publisher" : "publishers"}</p>
-                  <div className="mt-2 flex flex-wrap gap-4 text-xs text-signal">
-                    <Link href={`/intelmap?article=${lead.id}`} className="hover:underline">Generate IntelMap →</Link>
-                    <Link href={`/signals?article=${lead.id}`} className="hover:underline">Open OSINT record →</Link>
+                <article key={event.id} id={`event-${event.id}`} className="scroll-mt-28 px-4 sm:px-5">
+                  <div className="divide-y divide-line">
+                    {event.articles.map(article => (
+                      <div key={article.id} className="flex items-start gap-2 sm:gap-3">
+                        <Link href={`/articles/${article.id}`} className="group grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_72px] items-start gap-3 py-5 sm:grid-cols-[minmax(0,1fr)_124px] sm:gap-5">
+                          <div>
+                            <p className="font-mono text-xs uppercase text-paper-dim">
+                              {[...article.regions, ...article.topics].join(" · ") || "International reporting"}
+                            </p>
+                            <h3 className="mt-1 font-display text-lg font-semibold leading-tight text-paper group-hover:text-signal">{article.title}</h3>
+                            {article.excerpt && <p className="mt-1 line-clamp-2 text-sm text-paper-dim">{article.excerpt}</p>}
+                            <p className="mt-1 text-xs text-paper-dim">{article.publisher} · <time dateTime={article.published_at}>{utc(article.published_at)}</time></p>
+                          </div>
+                          <ArticleImage src={article.thumbnail_url} category={article.topics[0] || "World news"}
+                            className="aspect-[4/3] w-full !rounded-xl border border-line" />
+                        </Link>
+                        <a href={article.url} target="_blank" rel="noreferrer"
+                          aria-label={`Open original article from ${article.publisher}: ${article.title}`}
+                          className="mt-4 grid size-7 place-items-center text-paper-dim hover:text-signal">
+                          <span aria-hidden="true" className="relative block size-2 border-r border-t border-current
+                            before:absolute before:right-[-1px] before:top-[-1px] before:h-px before:w-2.5
+                            before:origin-right before:-rotate-45 before:bg-current" />
+                        </a>
+                      </div>
+                    ))}
                   </div>
-                  {(event.articles.length > 1 || event.market_moves.length > 0 || event.forecast || event.related_events.length > 0) && (
-                    <details className="mt-3 border-t border-line pt-3 text-sm text-paper-dim">
-                      <summary className="cursor-pointer text-signal">Event evidence and analysis</summary>
-                      <ul className="mt-2 space-y-1">
-                        {event.articles.slice(1).map(article => (
-                          <li key={article.id}>
-                            <a href={article.url} target="_blank" rel="noreferrer" className="text-signal hover:underline">
-                              {article.publisher} · {article.title}
-                            </a>
+                  <details className="border-t border-line py-3 text-sm text-paper-dim">
+                    <summary className="cursor-pointer text-signal">Event evidence and analysis</summary>
+                    <Link href={`/signals?article=${lead.id}`} className="mt-2 inline-block text-xs text-signal hover:underline">Open OSINT record ↗</Link>
+                    {event.related_events.length > 0 && <>
+                      <h4 className="mt-4 font-semibold text-paper">Related coverage</h4>
+                      <ul className="mt-1 space-y-1">
+                        {event.related_events.map(related => (
+                          <li key={related.id}>
+                            <a href={`#event-${related.id}`} className="text-signal hover:underline">{related.title}</a>
+                            {" · "}{[...related.shared_regions, ...related.shared_topics].join(", ")}
                           </li>
                         ))}
                       </ul>
-                      {event.related_events.length > 0 && <>
-                        <h4 className="mt-4 font-semibold text-paper">Related coverage</h4>
-                        <ul className="mt-1 space-y-1">
-                          {event.related_events.map(related => (
-                            <li key={related.id}>
-                              <a href={`#event-${related.id}`} className="text-signal hover:underline">{related.title}</a>
-                              {" · "}{[...related.shared_regions, ...related.shared_topics].join(", ")}
-                            </li>
-                          ))}
-                        </ul>
-                      </>}
-                      {event.market_moves.length > 0 && <>
-                        <h4 className="mt-4 font-semibold text-paper">Market moves around first report</h4>
-                        <ul className="mt-1 space-y-1">
-                          {event.market_moves.map(move => (
-                            <li key={move.symbol}>
-                              <a href={move.source_url} target="_blank" rel="noreferrer" className="text-signal hover:underline">{move.symbol}</a>
-                              {" "}{signed(move.change_pct)}% · {move.start} to {move.end}
-                              {move.relative_pp !== null && ` · ${signed(move.relative_pp)} pp vs. S&P 500`}
-                            </li>
-                          ))}
-                        </ul>
-                        <p className="mt-1 text-xs text-paper-faint">The window runs from the last close before publication day to the first close after it. The figures measure timing and performance.</p>
-                      </>}
-                      {event.forecast && <ForecastDetails scenario={event.forecast} />}
-                    </details>
-                  )}
+                    </>}
+                    {event.market_moves.length > 0 && <>
+                      <h4 className="mt-4 font-semibold text-paper">Market moves around first report</h4>
+                      <ul className="mt-1 space-y-1">
+                        {event.market_moves.map(move => (
+                          <li key={move.symbol}>
+                            <a href={move.source_url} target="_blank" rel="noreferrer" className="text-signal hover:underline">{move.symbol}</a>
+                            {" "}{signed(move.change_pct)}% · {move.start} to {move.end}
+                            {move.relative_pp !== null && ` · ${signed(move.relative_pp)} pp vs. S&P 500`}
+                          </li>
+                        ))}
+                      </ul>
+                      <p className="mt-1 text-xs text-paper-faint">The window runs from the last close before publication day to the first close after it. The figures measure timing and performance.</p>
+                    </>}
+                    {event.forecast && <ForecastDetails scenario={event.forecast} />}
+                  </details>
                 </article>
               );
             })}
-          </div>
+          </div>}
         </section>
       </>}
 

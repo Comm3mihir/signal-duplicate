@@ -144,3 +144,78 @@ def test_probability_math_requires_sufficient_outcomes():
     result = statistics([(0.75, 1)] * 12)
     assert result["brier"] == 0.0625
     assert result["calibration"] == [{"predicted": 0.75, "observed": 1, "count": 12}]
+
+
+def test_article_briefing_and_map_survive_snapshot_rotation(monkeypatch, tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'article-intelmap.sqlite3'}")
+    Base.metadata.create_all(engine)
+    session = sessionmaker(bind=engine, autoflush=False)
+    monkeypatch.setattr(gateway, "SessionLocal", session)
+    monkeypatch.setenv("SIGNAL_ANALYST_TOKEN", "fixture-token")
+    monkeypatch.setenv("LLM_PROVIDER", "groq")
+    monkeypatch.setenv("LLM_API_KEY", "fixture")
+    monkeypatch.setenv("LLM_FREE_TIER_CONFIRMED", "1")
+    monkeypatch.setenv("GROQ_DAILY_TOKEN_BUDGET", "500000")
+    source = article("a" * 24, "Japan ministry proposes revised chip export notice", now())
+
+    def test_db():
+        with session() as db:
+            yield db
+
+    calls = []
+
+    def respond(provider, system, content, schema, maximum):
+        data = json.loads(content)
+        stage = schema["title"]
+        calls.append(stage)
+        if stage == "Briefing":
+            assert data["scope"] == "headline and publisher excerpt"
+            assert data["article"]["available_text"] == source["excerpt"]
+            result = {"executive_summary": "The publisher reports that Japan proposed a revised notice.",
+                      "uncertainties": ["The final text is unavailable."], "key_developments": [],
+                      "actors": ["Japan ministry"], "geopolitical_implications": [],
+                      "geoeconomic_implications": [], "potential_developments": []}
+        else:
+            assert data["prior_model_analysis"]["uncertainties"] == ["The final text is unavailable."]
+            assert data["sources"][0]["id"] == source["id"]
+            result = draft(source["id"]) if stage == "Draft" else {
+                "title": source["title"], "actors": ["Japan ministry"], "regions": ["Japan"],
+                "date": "reported", "classification": "Trade policy",
+                "reported_developments": ["The ministry reportedly proposed a new notice."],
+                "unverified_claims": [], "article_ids": [source["id"]],
+            }
+        return json.dumps(result), 30, 30, provider.model
+
+    monkeypatch.setattr(gateway, "request", respond)
+    monkeypatch.setitem(app.dependency_overrides, get_db, test_db)
+    with session() as db:
+        archive_articles(db, snapshot(source))
+        source["thumbnail_url"] = "https://images.example.org/chip-notice.jpg"
+        archive_articles(db, snapshot(source))
+    path = f"/api/intelligence/articles/{source['id']}"
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer fixture-token"}
+    assert client.get(path).json() == source
+    assert client.get(path + "/briefing").json() is None
+    assert client.post(path + "/briefing").status_code == 401
+    assert client.post(path + "/intelmap", headers=headers).status_code == 409
+    briefing = client.post(path + "/briefing", headers=headers)
+    assert briefing.status_code == 200
+    assert client.get(path + "/briefing").json() == briefing.json()
+    assert client.post(path + "/briefing", headers=headers).json() == briefing.json()
+
+    queued = client.post(path + "/intelmap", headers=headers)
+    assert queued.status_code == 202
+    assert client.post(path + "/intelmap", headers=headers).json() == queued.json()
+    with session() as db:
+        for _ in range(3):
+            assert process_one(db)
+    job = client.get(path + "/intelmap", headers=headers).json()
+    assert job["state"] == "complete"
+    assert job["map_id"] == queued.json()["map_id"]
+    published = client.get(f"/api/intelmap/maps/{job['map_id']}", headers=headers).json()
+    assert published["articles"] == [source]
+    assert len(published["forecasts"]) == 4
+    assert any(row["parent_id"] for row in published["forecasts"])
+    assert {row["verification_state"] for row in published["forecasts"]} == {"pending"}
+    assert calls == ["Briefing", "EventAssessment", "Draft", "Draft"]
