@@ -1,7 +1,8 @@
 "use client";
 
+import { AdminCredential, useAdminControls } from "@/components/AdminControls";
+import ProbabilityBar from "@/components/ProbabilityBar";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import AnalystAccess from "@/components/AnalystAccess";
 import Assessment, { Source } from "./Assessment";
 import Graph from "./Graph";
 import { api, day, label, percent, type Article, type Catalog, type Forecast, type Infrastructure, type MapDetails, type Metrics, type Score } from "./types";
@@ -29,6 +30,7 @@ function Performance({ title, score }: { title: string; score: Score }) {
 }
 
 export default function IntelMapPage() {
+  const admin = useAdminControls();
   const [view, setView] = useState<View>("Generate");
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [checked, setChecked] = useState<string[]>([]);
@@ -46,7 +48,6 @@ export default function IntelMapPage() {
   const [waiting, setWaiting] = useState("");
   const [signalId, setSignalId] = useState("");
   const [inputMode, setInputMode] = useState<"articles" | "url" | "manual" | "signal">("articles");
-  const [access, setAccess] = useState(0);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -75,7 +76,7 @@ export default function IntelMapPage() {
     refresh();
     const timer = setInterval(refresh, 8000);
     return () => { stopped = true; clearInterval(timer); };
-  }, [access]);
+  }, []);
 
   useEffect(() => {
     if (waiting && catalog?.maps.some(item => item.id === waiting)) {
@@ -94,13 +95,13 @@ export default function IntelMapPage() {
       if (view === "Explore") setMap(await api<MapDetails>(`maps/${encodeURIComponent(mapId)}`));
       else if (view === "Track") setTracked(await api<Forecast[]>("track"));
       else if (view === "Evaluate") setMetrics(await api<Metrics>("evaluate"));
-      else if (view === "Infrastructure") setInfrastructure(await api<Infrastructure>("infrastructure"));
+      else if (view === "Infrastructure") setInfrastructure(await api<Infrastructure>("infrastructure", { headers: { Authorization: `Bearer ${admin.token}` } }));
     } catch (reason) {
       setError((reason as Error).message);
     } finally {
       setLoading(false);
     }
-  }, [view, mapId, access]);
+  }, [view, mapId, admin.token]);
   // Refresh data when the user enters a subview or selects a map.
   useEffect(() => {
     refreshView();
@@ -127,7 +128,7 @@ export default function IntelMapPage() {
     setError("");
     try {
       const result = await api<{ map_id: string; state: string }>("generate", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+        method: "POST", headers: { "Content-Type": "application/json", ...(admin.enabled && (input.manual || input.article_url) ? { Authorization: `Bearer ${admin.token}` } : {}) }, body: JSON.stringify(input),
       });
       if (result.state === "complete") openMap(result.map_id);
       else {
@@ -150,16 +151,6 @@ export default function IntelMapPage() {
     });
   }
 
-  function updateAccess() {
-    setError("");
-    setCatalog(null);
-    setMap(null);
-    setTracked(null);
-    setMetrics(null);
-    setInfrastructure(null);
-    setAccess(value => value + 1);
-  }
-
   function pick(article: Article) {
     setChecked(previous => previous.includes(article.id)
       ? previous.filter(id => id !== article.id)
@@ -171,9 +162,9 @@ export default function IntelMapPage() {
       <h1 className="font-display text-3xl font-bold text-paper">IntelMap</h1>
       <p className="mt-1 text-paper-dim">Map future developments, track evidence, and evaluate past forecasts.</p>
     </header>
-    <AnalystAccess onChange={updateAccess} />
+    {admin.enabled && <AdminCredential value={admin.token} onChange={admin.setToken} />}
     <nav aria-label="IntelMap views" className="flex flex-wrap gap-2">
-      {views.map(tab => <button type="button" key={tab} aria-pressed={view === tab}
+      {views.filter(tab => admin.enabled || tab !== "Infrastructure").map(tab => <button type="button" key={tab} aria-pressed={view === tab}
         className={`btn ${tab === view ? "btn-primary" : "btn-ghost"}`} onClick={() => setView(tab)}>{tab}</button>)}
     </nav>
     {error && <p role="alert" className="text-alert">{error}</p>}
@@ -183,8 +174,8 @@ export default function IntelMapPage() {
         <h2 className="font-display text-xl text-paper">Forecast input</h2>
         <div aria-label="Input type" className="flex flex-wrap gap-2">
           <button type="button" aria-pressed={inputMode === "articles"} className="btn btn-ghost" onClick={() => setInputMode("articles")}>SIGNAL articles</button>
-          <button type="button" aria-pressed={inputMode === "url"} className="btn btn-ghost" onClick={() => setInputMode("url")}>Article URL</button>
-          <button type="button" aria-pressed={inputMode === "manual"} className="btn btn-ghost" onClick={() => setInputMode("manual")}>Manual event</button>
+          {admin.enabled && <button type="button" aria-pressed={inputMode === "url"} className="btn btn-ghost" onClick={() => setInputMode("url")}>Article URL</button>}
+          {admin.enabled && <button type="button" aria-pressed={inputMode === "manual"} className="btn btn-ghost" onClick={() => setInputMode("manual")}>Manual event</button>}
           {signalId && <button type="button" aria-pressed={inputMode === "signal"} className="btn btn-ghost" onClick={() => setInputMode("signal")}>Saved OSINT record</button>}
         </div>
         {inputMode === "signal" && <>
@@ -261,7 +252,7 @@ export default function IntelMapPage() {
       {map?.id === mapId && <div className="grid items-start gap-3 xl:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)]">
         <Graph map={map} selected={selected} onSelect={setSelected} />
         <Assessment key={selected} map={map} forecast={map.forecasts.find(item => item.id === selected)}
-          history={catalog?.history || []} onReview={refreshView} />
+          history={catalog?.history || []} onReview={refreshView} adminToken={admin.enabled ? admin.token : undefined} />
       </div>}
       {!mapId && <p className="text-paper-dim">Choose a saved map or generate one from collected reporting.</p>}
     </>}
@@ -279,6 +270,7 @@ export default function IntelMapPage() {
         <article key={item.id} className="space-y-1 border-t border-line pt-3 text-sm text-paper-dim">
           <button type="button" className="text-left font-semibold text-signal hover:underline" onClick={() => openMap(item.map_id, item.id)}>{item.original.title}</button>
           <p>{percent(item.probability)} · {label(item.verification_state)} · Deadline {day(item.deadline)} · {item.evidence.length} evidence records</p>
+          <ProbabilityBar forecast={item} />
           {item.revisions[0] && <p>Revised {day(item.revisions[0].at)} · {item.revisions[0].rationale}</p>}
           {item.evidence[0] && <Source article={item.evidence[0].article} />}
         </article>)}

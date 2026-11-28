@@ -2,12 +2,11 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Markdown from "react-markdown";
-import AnalystAccess from "@/components/AnalystAccess";
-import { analystApi } from "@/lib/analyst-api";
+import { signalApi } from "@/lib/signal-api";
 
 type Source = { id: string; title: string; url: string | null; publisher: string; published_at: string; provenance: string };
 type Message = { role: "user" | "assistant"; text: string; uncertainty?: string; sources?: Source[]; at: string };
-type ThreadTitle = { id: string; title: string; updated_at: string };
+type ThreadTitle = { id: string; title: string; updated_at: string; country_code?: string | null };
 type Thread = ThreadTitle & { messages: Message[] };
 
 const examples = [
@@ -23,16 +22,18 @@ export default function ChatPage() {
   const [pending, setPending] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [access, setAccess] = useState(0);
   const end = useRef<HTMLDivElement>(null);
 
+  const [countryCode, setCountryCode] = useState("");
+  const regionNames = new Intl.DisplayNames(["en"], { type: "region" });
+
   useEffect(() => {
-    const controller = new AbortController();
-    analystApi<ThreadTitle[]>("/api/assistant/conversations", { signal: controller.signal })
-      .then(rows => { if (!controller.signal.aborted) { setHistory(rows); setError(""); } })
-      .catch(reason => { if (!controller.signal.aborted) setError(reason.message); });
-    return () => controller.abort();
-  }, [access]);
+    const code = new URLSearchParams(window.location.search).get("country")?.toUpperCase();
+    if (code && /^[A-Z]{2}$/.test(code)) setCountryCode(code);
+    try {
+      setHistory(JSON.parse(localStorage.getItem("signal.conversations") || "[]"));
+    } catch {}
+  }, []);
 
   useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }); }, [thread, pending]);
 
@@ -40,7 +41,7 @@ export default function ChatPage() {
     if (busy) return;
     setBusy(true);
     setError("");
-    try { setThread(await analystApi<Thread>(`/api/assistant/conversations/${encodeURIComponent(id)}`)); }
+    try { setThread(await signalApi<Thread>(`/api/assistant/conversations/${encodeURIComponent(id)}`)); }
     catch (reason) { setError((reason as Error).message); }
     finally { setBusy(false); }
   }
@@ -53,12 +54,15 @@ export default function ChatPage() {
     setDraft("");
     setError("");
     try {
-      const updated = await analystApi<Thread>("/api/assistant/messages", {
+      const updated = await signalApi<Thread>("/api/assistant/messages", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message, conversation_id: thread?.id || null }),
+        body: JSON.stringify({ message, conversation_id: thread?.id || null, country_code: thread ? null : countryCode || null }),
       });
       setThread(updated);
-      setHistory(previous => [updated, ...previous.filter(item => item.id !== updated.id)].slice(0, 25));
+      const entries = [{ id: updated.id, title: updated.title, updated_at: updated.updated_at,
+        country_code: updated.country_code }, ...history.filter(item => item.id !== updated.id)].slice(0, 25);
+      setHistory(entries);
+      try { localStorage.setItem("signal.conversations", JSON.stringify(entries)); } catch {}
     } catch (reason) {
       setError((reason as Error).message);
       setDraft(message);
@@ -79,19 +83,21 @@ export default function ChatPage() {
     setError("");
   }
 
+  const activeCountry = thread ? thread.country_code : countryCode;
+  const visibleHistory = countryCode ? history.filter(item => item.country_code === countryCode) : history;
   return <div className="space-y-4">
     <header className="border-b border-line pb-4">
       <h1 className="font-display text-3xl font-semibold text-paper">Intelligence Assistant</h1>
       <p className="mt-1 text-paper-dim">Research geopolitical developments, examine sources, and discuss IntelMap forecasts.</p>
+      {activeCountry && <p className="mt-2 font-mono text-sm text-signal">Country context · {regionNames.of(activeCountry)}</p>}
     </header>
-    <AnalystAccess onChange={() => { setThread(null); setHistory([]); setAccess(value => value + 1); }} />
     <div className="grid gap-4 lg:grid-cols-[240px_minmax(0,1fr)]">
       <aside className="border border-line bg-panel p-4">
         <button type="button" disabled={busy} className="btn btn-primary w-full" onClick={newConversation}>New conversation</button>
         <h2 className="mb-2 mt-4 text-sm font-semibold text-paper">History</h2>
-        {!history.length && <p className="text-sm text-paper-dim">No saved conversations.</p>}
+        {!visibleHistory.length && <p className="text-sm text-paper-dim">No saved conversations.</p>}
         <ul className="max-h-64 space-y-1 overflow-auto">
-          {history.map(item => <li key={item.id}>
+          {visibleHistory.map(item => <li key={item.id}>
             <button type="button" disabled={busy} aria-current={thread?.id === item.id ? "true" : undefined}
               className="block w-full truncate border border-line p-2 text-left text-sm text-paper-dim hover:text-signal"
               title={item.title} onClick={() => open(item.id)}>{item.title}</button>
@@ -102,7 +108,7 @@ export default function ChatPage() {
         <div className="min-h-[20rem] max-h-[58vh] space-y-4 overflow-auto pr-1">
           {!thread && !pending && <div className="space-y-3 p-3">
             <h2 className="font-display text-lg text-paper">Start an intelligence query</h2>
-            <div className="flex flex-wrap gap-2">{examples.map(example =>
+            <div className="flex flex-wrap gap-2">{(activeCountry ? ["What are the latest reported developments?", "Which strategic risks should I watch?"] : examples).map(example =>
               <button type="button" key={example} className="border border-line px-3 py-2 text-left text-sm text-signal hover:bg-panel-2"
                 disabled={busy} onClick={() => send(example)}>{example}</button>)}</div>
           </div>}

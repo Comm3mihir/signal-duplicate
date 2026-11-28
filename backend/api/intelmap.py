@@ -9,7 +9,7 @@ from sqlalchemy import case, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from backend.intelmap.access import analyst, production, throttle
+from backend.intelmap.access import admin_db, ai_db, production, require_admin, throttle
 from backend.intelmap.analysis import fingerprint, unique_article_key
 from backend.intelmap.article_fetch import ArticleUnavailable, retrieve
 from backend.intelmap.inputs import get_signal_input, stored_input
@@ -94,7 +94,7 @@ def forecast_view(db, forecast):
 
 
 @router.get("/catalog")
-def catalog(db: Session = Depends(analyst)):
+def catalog(db: Session = Depends(get_db)):
     snapshot = read_record(db, "snapshot", {})
     return {"events": [{"id": item["id"], "articles": item["articles"]} for item in snapshot.get("events", [])[:150]],
             "history": [article.data for article in db.query(Article).order_by(Article.published_at.desc()).limit(200)],
@@ -108,10 +108,12 @@ def catalog(db: Session = Depends(analyst)):
 
 
 @router.post("/generate", status_code=202)
-def generate(req: Generate, db: Session = Depends(analyst)):
+def generate(req: Generate, request: Request, db: Session = Depends(ai_db)):
+    if req.article_url or req.manual:
+        require_admin(request)
     if not providers("prediction"):
         raise HTTPException(503, "The hosted forecasting provider is not configured on Render.")
-    throttle(db, "forecast", 12)
+    throttle(db, "forecast", 12, request=request)
     previous = None
     if req.previous_map_id:
         previous = db.get(IntelMap, req.previous_map_id)
@@ -168,7 +170,7 @@ def generate(req: Generate, db: Session = Depends(analyst)):
 
 
 @router.get("/maps/{map_id}")
-def map_details(map_id: str, db: Session = Depends(analyst)):
+def map_details(map_id: str, db: Session = Depends(get_db)):
     item = db.get(IntelMap, map_id)
     if not item:
         raise HTTPException(404, "The map is not published yet.")
@@ -181,7 +183,7 @@ def map_details(map_id: str, db: Session = Depends(analyst)):
 
 
 @router.get("/track")
-def track(db: Session = Depends(analyst)):
+def track(db: Session = Depends(get_db)):
     forecasts = (db.query(Forecast).outerjoin(Resolution, Resolution.forecast_id == Forecast.id)
                  .order_by(case((Resolution.forecast_id.is_(None) & (Forecast.deadline > now()), 0), else_=1),
                            Forecast.deadline.desc()).limit(150).all())
@@ -197,7 +199,7 @@ class AnalystSource(StrictModel):
 
 
 @router.post("/sources", status_code=201)
-def save_source(req: AnalystSource, db: Session = Depends(analyst)):
+def save_source(req: AnalystSource, db: Session = Depends(admin_db)):
     throttle(db, "evidence", 30)
     if req.published_at.tzinfo is None or req.published_at > now():
         raise HTTPException(422, "Use a source publication date and time in UTC or with an explicit offset.")
@@ -218,7 +220,7 @@ class BayesianRevisionRequest(StrictModel):
 
 
 @router.post("/forecasts/{forecast_id}/bayesian-revision", status_code=201)
-def bayesian_revision(forecast_id: str, req: BayesianRevisionRequest, db: Session = Depends(analyst)):
+def bayesian_revision(forecast_id: str, req: BayesianRevisionRequest, db: Session = Depends(admin_db)):
     forecast = db.query(Forecast).filter_by(id=forecast_id).with_for_update().first()
     evidence = db.get(Evidence, req.evidence_id)
     if not forecast or not evidence or evidence.forecast_id != forecast_id:
@@ -242,7 +244,7 @@ def bayesian_revision(forecast_id: str, req: BayesianRevisionRequest, db: Sessio
 
 
 @router.post("/forecasts/{forecast_id}/resolve", status_code=201)
-def resolve(forecast_id: str, req: AnalystReview, db: Session = Depends(analyst)):
+def resolve(forecast_id: str, req: AnalystReview, db: Session = Depends(admin_db)):
     forecast = db.query(Forecast).filter_by(id=forecast_id).with_for_update().first()
     if not forecast:
         raise HTTPException(404, "Forecast unavailable.")
@@ -271,12 +273,12 @@ def resolve(forecast_id: str, req: AnalystReview, db: Session = Depends(analyst)
 
 
 @router.get("/evaluate")
-def metrics(db: Session = Depends(analyst)):
+def metrics(db: Session = Depends(get_db)):
     return evaluate(db)
 
 
 @router.get("/infrastructure")
-def infrastructure(db: Session = Depends(analyst)):
+def infrastructure(db: Session = Depends(admin_db)):
     configured = {provider.name: provider for provider in providers("event")}
     reasoning = {provider.name: provider.model for provider in providers("prediction")}
     day = now().date()

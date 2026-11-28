@@ -3,6 +3,7 @@
 import { apiUrl } from "@/lib/api-url";
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import WorldIntelligenceMap from "@/components/WorldIntelligenceMap";
 import ArticleImage from "@/components/ArticleImage";
 import MarketTicker, { type Ticker } from "@/components/MarketTicker";
 
@@ -132,11 +133,7 @@ export default function Dashboard() {
 
   return (
     <div className="space-y-8">
-      <header className="border border-line bg-panel-2 p-6 sm:p-8">
-        <h1 className="font-display text-3xl font-bold text-paper">World Intelligence</h1>
-        <p className="mt-2 text-paper-dim">International reporting, global market indices, and evidence-linked scenarios.</p>
-        <Link href="/signals" className="mt-4 inline-block text-sm text-signal hover:underline">Open enterprise signal workspace →</Link>
-      </header>
+      <WorldIntelligenceMap />
 
       {loading && <p role="status" className="text-paper-dim">Fetching publishers and market sources…</p>}
       {error && <p role="alert" className="border border-alert p-4 text-alert">{error}{data && " Showing the last loaded snapshot."}</p>}
@@ -170,7 +167,6 @@ export default function Dashboard() {
           {events.length === 0 && <p className="text-paper-dim">No recent articles available for this view.</p>}
           {events.length > 0 && <div className="divide-y divide-line !rounded-2xl border border-line bg-panel">
             {events.map(event => {
-              const lead = event.articles[0];
               return (
                 <article key={event.id} id={`event-${event.id}`} className="scroll-mt-28 px-4 sm:px-5">
                   <div className="divide-y divide-line">
@@ -200,7 +196,7 @@ export default function Dashboard() {
                   </div>
                   <details className="border-t border-line py-3 text-sm text-paper-dim">
                     <summary className="cursor-pointer text-signal">Event evidence and analysis</summary>
-                    <Link href={`/signals?article=${lead.id}`} className="mt-2 inline-block text-xs text-signal hover:underline">Open OSINT record ↗</Link>
+                    <Link href="/signals" className="mt-2 inline-block text-xs text-signal hover:underline">Browse OSINT records ↗</Link>
                     {event.related_events.length > 0 && <>
                       <h4 className="mt-4 font-semibold text-paper">Related coverage</h4>
                       <ul className="mt-1 space-y-1">

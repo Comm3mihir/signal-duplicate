@@ -2,11 +2,11 @@ import json
 import os
 import re
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import Field
 from sqlalchemy.orm import Session
 
-from backend.intelmap.access import analyst, production, throttle
+from backend.intelmap.access import ai_db, production, throttle
 from backend.intelmap.analysis import fingerprint
 from backend.intelmap.contracts import StrictModel
 from backend.intelmap.gateway import CapacityUnavailable, infer, providers
@@ -14,6 +14,7 @@ from backend.intelmap.inputs import stored_input
 from backend.intelmap.jobs import add_once, archive_articles, queue_generation
 from backend.intelmap.models import Article, Job
 from backend.models.database import IntelligenceRecord, get_db
+from backend.research.countries import COUNTRIES, country_articles, country_for
 from backend.research.market_ticker import INDICES, ticker_view
 from backend.research.world_intelligence import FEEDS, list_forecasts, read_record, refresh
 
@@ -85,7 +86,7 @@ def get_briefing(article_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/articles/{article_id}/briefing")
-def generate_briefing(article_id: str, db: Session = Depends(analyst)):
+def generate_briefing(article_id: str, request: Request, db: Session = Depends(ai_db)):
     article = find_article(db, article_id)
     key = f"briefing:v1:{article_id}"
     cached = read_record(db, key, None)
@@ -93,7 +94,7 @@ def generate_briefing(article_id: str, db: Session = Depends(analyst)):
         return cached
     if not providers("briefing"):
         raise HTTPException(503, "The hosted briefing provider is not configured on Render.")
-    throttle(db, "briefing", 20)
+    throttle(db, "briefing", 20, request=request)
     stored_input(db, article)
     excerpt = article.get("excerpt")
     material = article.get("content")
@@ -131,13 +132,13 @@ def job_view(job):
 
 
 @router.get("/articles/{article_id}/intelmap")
-def get_article_map(article_id: str, db: Session = Depends(analyst)):
+def get_article_map(article_id: str, db: Session = Depends(get_db)):
     job = map_job(db, article_id)
     return job_view(job) if job else None
 
 
 @router.post("/articles/{article_id}/intelmap", status_code=202)
-def generate_article_map(article_id: str, db: Session = Depends(analyst)):
+def generate_article_map(article_id: str, request: Request, db: Session = Depends(ai_db)):
     article = find_article(db, article_id)
     job = map_job(db, article_id)
     if job:
@@ -147,9 +148,55 @@ def generate_article_map(article_id: str, db: Session = Depends(analyst)):
         raise HTTPException(409, "Generate the intelligence briefing first.")
     if not providers("prediction"):
         raise HTTPException(503, "The hosted forecasting provider is not configured on Render.")
-    throttle(db, "forecast", 12)
+    throttle(db, "forecast", 12, request=request)
     try:
         job = queue_generation(db, [stored_input(db, article)], briefing=briefing)
+    except CapacityUnavailable as exc:
+        raise HTTPException(429, str(exc)) from exc
+    return job_view(job)
+
+
+@router.get("/countries")
+def countries():
+    return [{key: country[key] for key in ("code", "alpha3", "numeric", "name", "region", "location")}
+            for country in COUNTRIES.values()]
+
+
+@router.get("/countries/{country_code}")
+def country_dashboard(country_code: str, db: Session = Depends(get_db)):
+    country = country_for(country_code)
+    return {"country": country, "articles": country_articles(db, country), "analysis": latest_country_job(db, country)}
+
+
+def latest_country_job(db, country):
+    job = (db.query(Job).filter(Job.kind == "generate", Job.payload["country"]["code"].as_string() == country["code"])
+           .order_by(Job.created_at.desc()).first())
+    return job_view(job) if job else None
+
+
+@router.get("/countries/{country_code}/analysis")
+def country_analysis(country_code: str, db: Session = Depends(get_db)):
+    return latest_country_job(db, country_for(country_code))
+
+
+@router.post("/countries/{country_code}/analysis", status_code=202)
+def generate_country_analysis(country_code: str, request: Request, db: Session = Depends(ai_db)):
+    country = country_for(country_code)
+    articles = country_articles(db, country, limit=5)
+    if not articles:
+        raise HTTPException(422, "No recent SIGNAL sources available for a country assessment.")
+    map_id = fingerprint("intelmap:country:v1", country["code"], sorted(article["id"] for article in articles))[:32]
+    cached = db.get(Job, fingerprint("generate", map_id))
+    if cached:
+        return job_view(cached)
+    if not providers("prediction"):
+        raise HTTPException(503, "Hosted AI is not configured.")
+    throttle(db, "forecast", 12, request=request)
+    source = {"events": [{"articles": articles}]}
+    archive_articles(db, source)
+    records = [db.get(Article, article["id"]) for article in articles]
+    try:
+        job = queue_generation(db, records, country={key: country[key] for key in ("code", "name", "region")})
     except CapacityUnavailable as exc:
         raise HTTPException(429, str(exc)) from exc
     return job_view(job)

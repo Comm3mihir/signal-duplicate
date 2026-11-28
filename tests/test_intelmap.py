@@ -49,6 +49,7 @@ def test_forecast_lifecycle_and_provider_failover(monkeypatch, tmp_path):
     Base.metadata.create_all(engine)
     session = sessionmaker(bind=engine, autoflush=False)
     monkeypatch.setattr(gateway, "SessionLocal", session)
+    monkeypatch.setenv("LLM_PROVIDER", "groq")
     for key in ("GROQ", "GEMINI"):
         monkeypatch.setenv(f"{key}_API_KEY", "fixture")
         monkeypatch.setenv(f"{key}_FREE_TIER_CONFIRMED", "1")
@@ -151,7 +152,6 @@ def test_article_briefing_and_map_survive_snapshot_rotation(monkeypatch, tmp_pat
     Base.metadata.create_all(engine)
     session = sessionmaker(bind=engine, autoflush=False)
     monkeypatch.setattr(gateway, "SessionLocal", session)
-    monkeypatch.setenv("SIGNAL_ANALYST_TOKEN", "fixture-token")
     monkeypatch.setenv("LLM_PROVIDER", "groq")
     monkeypatch.setenv("LLM_API_KEY", "fixture")
     monkeypatch.setenv("LLM_FREE_TIER_CONFIRMED", "1")
@@ -194,26 +194,24 @@ def test_article_briefing_and_map_survive_snapshot_rotation(monkeypatch, tmp_pat
         archive_articles(db, snapshot(source))
     path = f"/api/intelligence/articles/{source['id']}"
     client = TestClient(app)
-    headers = {"Authorization": "Bearer fixture-token"}
     assert client.get(path).json() == source
     assert client.get(path + "/briefing").json() is None
-    assert client.post(path + "/briefing").status_code == 401
-    assert client.post(path + "/intelmap", headers=headers).status_code == 409
-    briefing = client.post(path + "/briefing", headers=headers)
+    assert client.post(path + "/intelmap").status_code == 409
+    briefing = client.post(path + "/briefing")
     assert briefing.status_code == 200
     assert client.get(path + "/briefing").json() == briefing.json()
-    assert client.post(path + "/briefing", headers=headers).json() == briefing.json()
+    assert client.post(path + "/briefing").json() == briefing.json()
 
-    queued = client.post(path + "/intelmap", headers=headers)
+    queued = client.post(path + "/intelmap")
     assert queued.status_code == 202
-    assert client.post(path + "/intelmap", headers=headers).json() == queued.json()
+    assert client.post(path + "/intelmap").json() == queued.json()
     with session() as db:
         for _ in range(3):
             assert process_one(db)
-    job = client.get(path + "/intelmap", headers=headers).json()
+    job = client.get(path + "/intelmap").json()
     assert job["state"] == "complete"
     assert job["map_id"] == queued.json()["map_id"]
-    published = client.get(f"/api/intelmap/maps/{job['map_id']}", headers=headers).json()
+    published = client.get(f"/api/intelmap/maps/{job['map_id']}").json()
     assert published["articles"] == [source]
     assert len(published["forecasts"]) == 4
     assert any(row["parent_id"] for row in published["forecasts"])

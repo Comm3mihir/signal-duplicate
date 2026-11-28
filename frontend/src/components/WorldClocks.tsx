@@ -1,7 +1,7 @@
 "use client";
 
 import { rawTimeZones } from "@vvo/tzdb";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 const key = "signal.secondary-time-zone";
 const fallback = "Asia/Kolkata";
@@ -27,6 +27,8 @@ export default function WorldClocks() {
   const [draft, setDraft] = useState("");
   const [error, setError] = useState("");
   const [choice, setChoice] = useState("");
+  const anchor = useRef<HTMLDivElement>(null);
+  const [dropdown, setDropdown] = useState({ left: 0, maxHeight: 288 });
   const query = draft.trim().toLowerCase().replaceAll("_", " ");
   const matches = zones.filter(item => `${item.value} ${item.search}`.toLowerCase().replaceAll("_", " ").includes(query));
   const secondary = useMemo(() => clock(zone), [zone]);
@@ -43,6 +45,22 @@ export default function WorldClocks() {
     return () => clearInterval(timer);
   }, []);
 
+  useLayoutEffect(() => {
+    if (!open) return;
+    const position = () => {
+      const bounds = anchor.current?.getBoundingClientRect();
+      if (!bounds) return;
+      const width = Math.min(256, window.innerWidth - 32);
+      setDropdown({
+        left: Math.min(0, window.innerWidth - bounds.left - width - 16),
+        maxHeight: Math.max(72, window.innerHeight - bounds.bottom - 16),
+      });
+    };
+    position();
+    window.addEventListener("resize", position);
+    return () => window.removeEventListener("resize", position);
+  }, [open]);
+
   function choose(event: FormEvent) {
     event.preventDefault();
     const match = choice || (query && matches.length === 1 ? matches[0].value : draft.trim());
@@ -57,7 +75,7 @@ export default function WorldClocks() {
     }
   }
 
-  return <div className="relative flex items-center gap-3 whitespace-nowrap font-mono text-[11px] text-paper-dim">
+  return <div ref={anchor} className="relative flex items-center gap-3 whitespace-nowrap font-mono text-[11px] text-paper-dim">
     <span>UTC <b className="font-medium text-paper">{instant ? utc.format(instant) : "–:–:–"}</b></span>
     <button type="button" aria-expanded={open} aria-controls="secondary-zone" aria-label="Change secondary clock time zone"
       className="border-l border-line pl-3 hover:text-signal" title={zone}
@@ -67,14 +85,15 @@ export default function WorldClocks() {
     </button>
     {open && <form id="secondary-zone" onSubmit={choose}
       onKeyDown={event => { if (event.key === "Escape") setOpen(false); }}
-      className="absolute left-0 top-full z-10 mt-2 w-64 space-y-2 whitespace-normal border border-line bg-panel p-3 shadow-lg">
+      style={dropdown}
+      className="absolute top-full z-10 mt-2 w-[min(16rem,calc(100vw-2rem))] space-y-2 overflow-auto whitespace-normal border border-line bg-panel p-3 shadow-lg">
       <label className="block">Search by country, city or time zone
         <input autoFocus value={draft} onChange={event => { setDraft(event.target.value); setChoice(""); setError(""); }}
           className="mt-1 w-full border border-line bg-ink p-2 text-paper" />
       </label>
       {matches.length > 0 && <select aria-label="Matching time zones" size={5} value={choice}
         onChange={event => { setChoice(event.target.value); setError(""); }}
-        className="w-full border border-line bg-ink p-1 text-paper">
+        className="w-full border border-line bg-ink p-1 text-paper [&_option]:h-[16.8px]">
         {matches.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
       </select>}
       {error && <p role="alert" className="text-alert">{error}</p>}

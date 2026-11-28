@@ -50,11 +50,13 @@ def queue_matches(db, article):
 
 
 def queue_generation(db, articles: list[Article], previous_map_id: str | None = None,
-                     briefing: dict | None = None) -> Job:
+                     briefing: dict | None = None, country: dict | None = None) -> Job:
     source = sorted((context(article) for article in articles), key=lambda a: a["id"])
     ids = [article["id"] for article in source]
     map_id = (fingerprint("intelmap:regenerate", previous_map_id, ids)
               if previous_map_id else fingerprint("intelmap:briefing:v1" if briefing else "intelmap:v1", ids))[:32]
+    if country:
+        map_id = fingerprint("intelmap:country:v1", country["code"], ids)[:32]
     key = fingerprint("generate", map_id)
     job = db.get(Job, key)
     if job:
@@ -72,7 +74,7 @@ def queue_generation(db, articles: list[Article], previous_map_id: str | None = 
     add_once(db, Job(id=key, kind="generate", priority=10, payload={
         "stage": "event", "map_id": map_id, "source": source, "previous_map_id": previous_map_id,
         "precedents": historical_candidates(db, source), "followup": related,
-        **({"briefing": briefing} if briefing else {}),
+        **({"briefing": briefing} if briefing else {}), **({"country": country} if country else {}),
     }))
     db.commit()
     return db.get(Job, key)

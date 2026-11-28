@@ -18,6 +18,14 @@ class EventAssessment(StrictModel):
     article_ids: list[str] = Field(min_length=1, max_length=8)
 
 
+class CountryAssessment(EventAssessment):
+    geopolitical_situation: str = Field(min_length=5, max_length=950)
+    political_and_economic_developments: list[str] = Field(max_length=5)
+    strategic_risks: list[str] = Field(max_length=5)
+    potential_developments: list[str] = Field(max_length=5)
+    event_relationships: list[str] = Field(max_length=5)
+
+
 class Prediction(StrictModel):
     key: str = Field(pattern=r"^[a-z][a-z0-9_]{0,19}$")
     parent: str | None
