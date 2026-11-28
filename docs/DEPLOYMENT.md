@@ -16,19 +16,19 @@ The public health path is `/`. Start with the values in `.env.example`.
 
 | Render setting | Purpose |
 | --- | --- |
-| `DATABASE_URL` | Hosted PostgreSQL connection with TLS. Required for protected IntelMap and Assistant endpoints. |
+| `DATABASE_URL` | Hosted PostgreSQL connection with TLS. Required for AI generation and durable storage. |
 | `SIGNAL_ENV=production` | Explicit production mode. Render is also detected automatically. |
 | `SIGNAL_RUN_MIGRATIONS=1` | Bootstrap additive tables and vector extension on startup. The database role must have the required privileges. Remove after the first successful migration if migrating separately. |
-| `SIGNAL_ANALYST_TOKEN` | Strong random shared analyst credential. Enter it in the app's Analyst access control. |
+| `SIGNAL_ADMIN_TOKEN` | Optional strong random administrator credential for ingestion, manual/external IntelMap inputs, evidence management, resolutions and infrastructure diagnostics. |
 | `SIGNAL_SCHEDULER_SECRET` | Different strong random token for the scheduler. |
 | `SIGNAL_CORS_ORIGINS` | Comma-separated production and approved preview origins. |
-| `LLM_PROVIDER=groq`, `LLM_API_KEY`, `LLM_FREE_TIER_CONFIRMED=1` | Hosted inference account and opt-in. Confirm the actual upstream account eligibility before setting the flag. |
-| `ASSISTANT_MODEL=openai/gpt-oss-20b`, `FORECAST_MODEL=openai/gpt-oss-120b` | Optional task-specific overrides for Groq. |
-| `GROQ_DAILY_TOKEN_BUDGET`, `SIGNAL_ASSISTANT_PER_HOUR`, `SIGNAL_FORECAST_PER_HOUR`, `SIGNAL_EVIDENCE_PER_HOUR` | Optional workspace limits. |
+| `LLM_PROVIDER=gemini`, `GEMINI_API_KEY`, `GEMINI_FREE_TIER_CONFIRMED=1` | Gemini Developer API credentials for an AI Studio project with billing disabled. |
+| `GEMINI_MODEL=gemini-3.1-flash-lite` | Gemini model override. |
+| `GEMINI_DAILY_TOKEN_BUDGET`, `SIGNAL_ASSISTANT_PER_HOUR`, `SIGNAL_FORECAST_PER_HOUR`, `SIGNAL_BRIEFING_PER_HOUR`, `SIGNAL_AI_PER_CLIENT_HOUR` | Optional rate and budget controls. |
 
 Start the backend before rolling out the new frontend, then test Overview and OSINT from Vercel.
 If the service currently has no cloud database, public legacy reads and writes can still use
-their existing SQLite configuration. Protected AI operations return an explicit configuration
+their existing SQLite configuration. AI operations return an explicit configuration
 error until PostgreSQL is available. Do not depend on Render's ephemeral SQLite disk for
 production records. Export or migrate any existing SQLite data before replacing its connection.
 
@@ -59,21 +59,28 @@ terms in the service dashboard. [Render free-instance limits](https://render.com
 
 ## Security and verification
 
-Provider keys and the scheduler secret stay on Render or in the scheduled job's secret vault.
-The shared analyst token is scoped to authorized workspace users and stored in their tab's
-session storage. It is separate from provider credentials. Shared workspace conversations are
-visible to holders of that token. Using separate per-user or team identities requires an
-additional identity layer.
+Provider keys and the scheduler secret stay on Render or in the scheduler's secret vault.
+Ordinary browsing and AI generation have no analyst token requirement. The old shared
+credential can be deleted from Render. Conversation history is indexed in the visitor's
+browser with random conversation IDs. Treat a conversation ID as private. Former shared
+conversations do not appear in the public API.
 
-Confirm the current website carries the right public backend origin, the protected endpoints return
-401 without credentials after configuration, and a genuine provider round-trip returns a cited
-answer. Set preview origins in Render CORS before testing browser requests.
+For administrators, open `/signals?admin=1` or `/intelmap?admin=1` and enter the separately
+configured administrator credential. The scheduler continues to use its own secret.
+Anonymous AI POST requests have a 24 KiB cap, shared hourly limits and per-client controls.
+Client identity uses the address resolved by Uvicorn. If configuring a reverse proxy, trust
+forwarded addresses only from known ingress proxies.
+
+Verify that public reads succeed without credentials, administrative writes are rejected
+without a valid credential, and Gemini returns a cited answer. Allow the exact Vercel preview
+origin in Render CORS when testing a protected preview. After deploying the Render revision,
+verify `GET /api/intelligence/countries`, then deploy Vercel and refresh a country route directly.
 
 ## Article briefings and index ticker
 
 Deploy the backend before the frontend. Keep the scheduler active for RSS and quote refreshes
-and for IntelMap generation and evidence matching. Enable analyst access and an eligible hosted
-LLM on Render. Optional `BRIEFING_MODEL` and `SIGNAL_BRIEFING_PER_HOUR` settings are documented
+and for IntelMap generation and evidence matching. Enable Gemini on Render. The optional
+`GEMINI_MODEL` and `SIGNAL_BRIEFING_PER_HOUR` settings are documented
 in [AI providers](AI_PROVIDERS.md). The update uses the existing intelligence record, archived
 article, inference and IntelMap tables. No new schema migration is required on an initialized
 deployment. The initial snapshot may lack index quotes and thumbnails until its next refresh.

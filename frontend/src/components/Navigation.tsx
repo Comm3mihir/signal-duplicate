@@ -45,7 +45,7 @@ export default function Navigation() {
           {/* Navigation Items */}
           <nav className="flex order-last w-full overflow-x-auto lg:order-none lg:w-auto items-center gap-0.5">
             {navItems.map((item) => {
-              const isActive = pathname === item.href || (item.href === "/" && pathname.startsWith("/articles/"));
+              const isActive = pathname === item.href || (item.href === "/" && (pathname.startsWith("/articles/") || pathname.startsWith("/intelligence/")));
               return (
                 <Link
                   key={item.href}

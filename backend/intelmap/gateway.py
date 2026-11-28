@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 import httpx
+from google import genai
+from google.genai import errors as gemini_errors, types as gemini_types
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
@@ -42,13 +44,13 @@ def providers(task: str) -> list[Provider]:
     model_setting = {"assistant": "ASSISTANT_MODEL", "briefing": "BRIEFING_MODEL",
                      "prediction": "FORECAST_MODEL", "challenge": "FORECAST_MODEL"}.get(task)
     task_model = os.getenv(model_setting) if model_setting else None
-    preferred = os.getenv("LLM_PROVIDER", "").strip().lower()
-    order = sorted(defaults, key=lambda name: name != preferred)
+    preferred = os.getenv("LLM_PROVIDER", "gemini").strip().lower()
+    order = ["gemini"] if preferred == "gemini" else sorted(defaults, key=lambda name: name != preferred)
     if preferred in {"cerebras", "compatible"}:
         order.insert(0, preferred)
     for name in order:
         default = defaults.get(name, "")
-        using_shared_key = name == preferred and bool(os.getenv("LLM_API_KEY"))
+        using_shared_key = name == preferred and bool(os.getenv("LLM_API_KEY")) and not (name == "gemini" and os.getenv("GEMINI_API_KEY"))
         prefix = name.upper()
         key = os.getenv("LLM_API_KEY") if using_shared_key else os.getenv(f"{prefix}_API_KEY")
         free_tier = os.getenv("LLM_FREE_TIER_CONFIRMED") if using_shared_key else os.getenv(f"{prefix}_FREE_TIER_CONFIRMED")
@@ -57,6 +59,8 @@ def providers(task: str) -> list[Provider]:
         default_model = os.getenv(f"{prefix}_{'REASONING' if strong else 'FAST'}_MODEL", default)
         model = ((task_model or os.getenv("LLM_MODEL") or default_model)
                  if name == preferred else default_model)
+        if name == "gemini":
+            model = os.getenv("GEMINI_MODEL") or default
         base_url = None
         if name in {"cerebras", "compatible"}:
             base_url = os.getenv("LLM_BASE_URL", "https://api.cerebras.ai/v1" if name == "cerebras" else "").rstrip("/")
@@ -68,8 +72,10 @@ def providers(task: str) -> list[Provider]:
             eligible = model == "openrouter/free" or model.endswith(":free")
         elif name in {"compatible", "cerebras"}:
             eligible = bool(model) and bool(base_url)
+        elif name == "gemini":
+            eligible = model in {"gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash"}
         else:
-            eligible = model in {defaults[name], "openai/gpt-oss-120b", "openai/gpt-oss-20b"} if name == "groq" else model == default
+            eligible = model in {"openai/gpt-oss-120b", "openai/gpt-oss-20b"}
         if eligible and re.fullmatch(r"[a-zA-Z0-9_./:-]{1,90}", model):
             result.append(Provider(name, model, key, int(os.getenv(f"{prefix}_DAILY_TOKEN_BUDGET", "40000")), base_url))
     return result
@@ -93,25 +99,24 @@ def reserve(provider: Provider, tokens: int) -> bool:
 
 
 def request(provider: Provider, system: str, content: str, schema: dict, maximum: int):
-    with httpx.Client(timeout=httpx.Timeout(14, connect=3), follow_redirects=False) as client:
-        if provider.name == "gemini":
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{provider.model}:generateContent"
-            response = client.post(url, headers={"x-goog-api-key": provider.key}, json={
-                "systemInstruction": {"parts": [{"text": system}]},
-                "contents": [{"role": "user", "parts": [{"text": content}]}],
-                "generationConfig": {"responseMimeType": "application/json", "responseJsonSchema": schema,
-                                     "maxOutputTokens": maximum, "temperature": 0.2},
-            })
-            response.raise_for_status()
-            data = response.json()
-            raw = "".join(p["text"] for p in data["candidates"][0]["content"]["parts"]
-                          if "text" in p and not p.get("thought"))
-            usage = data.get("usageMetadata", {})
-            output = usage.get("candidatesTokenCount")
-            if output is not None:
-                output += usage.get("thoughtsTokenCount", 0)
-            return raw, usage.get("promptTokenCount"), output, data.get("modelVersion", provider.model)
+    if provider.name == "gemini":
+        retries = gemini_types.HttpRetryOptions(
+            attempts=2, initial_delay=0.4, max_delay=0.8, http_status_codes=[500, 502, 503, 504],
+        )
+        options = gemini_types.HttpOptions(timeout=14_000, retry_options=retries)
+        with genai.Client(api_key=provider.key, vertexai=False, http_options=options) as client:
+            response = client.models.generate_content(
+                model=provider.model, contents=content,
+                config=gemini_types.GenerateContentConfig(
+                    system_instruction=system, response_mime_type="application/json",
+                    response_json_schema=schema, max_output_tokens=maximum, temperature=0.2,
+                ),
+            )
+        usage = response.usage_metadata
+        output = (usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0) if usage else None
+        return response.text, usage.prompt_token_count if usage else None, output, response.model_version or provider.model
 
+    with httpx.Client(timeout=httpx.Timeout(14, connect=3), follow_redirects=False) as client:
         host = provider.base_url or ("https://api.groq.com/openai/v1" if provider.name == "groq" else "https://openrouter.ai/api/v1")
         payload = {
             "model": provider.model, "messages": [{"role": "system", "content": system},
@@ -184,6 +189,8 @@ def infer(task: str, instructions: str, payload: dict, contract: type[BaseModel]
                 raise ValueError("Model output must cite supplied article IDs without URLs")
             if validate:
                 validate(result)
+        except gemini_errors.APIError as exc:
+            status = f"http_{exc.code}"
         except httpx.HTTPStatusError as exc:
             status = f"http_{exc.response.status_code}"
         except httpx.RequestError:

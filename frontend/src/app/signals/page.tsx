@@ -1,10 +1,12 @@
 "use client";
 
 import Link from "next/link";
+import { AdminCredential, useAdminControls } from "@/components/AdminControls";
 import { apiUrl } from "@/lib/api-url";
 import React, { useState, useEffect } from "react";
 
 export default function SignalsPage() {
+  const admin = useAdminControls();
   const [publicationDate, setPublicationDate] = useState("");
   const [sourceUrl, setSourceUrl] = useState("");
   const [feedError, setFeedError] = useState(false);
@@ -73,7 +75,7 @@ export default function SignalsPage() {
     try {
       const res = await fetch(apiUrl("/api/signals/ingest-dynamic"), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${admin.token}` },
         body: JSON.stringify({
           title,
           country_name: countryName,
@@ -112,11 +114,11 @@ export default function SignalsPage() {
           OSINT Intelligence Collection &amp; Dynamic Ingestion
         </h1>
         <p className="font-sans text-[13px] text-paper-dim mt-1">
-          Save geopolitical developments and source details for research, forecasting, and verification.
+          Browse recorded geopolitical developments and their sources.
         </p>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-7 items-start">
+      {admin.enabled && <div className="grid grid-cols-1 lg:grid-cols-2 gap-7 items-start">
         {/* Dynamic Ingestion Form */}
         <div className="reticle border border-line bg-panel p-6 space-y-5">
           <div className="tick-tr" />
@@ -132,6 +134,7 @@ export default function SignalsPage() {
           </div>
 
           <form onSubmit={handleIngestDynamic} className="space-y-4 font-mono text-[11px]">
+            <AdminCredential value={admin.token} onChange={admin.setToken} />
             <div>
               <label className="text-paper-faint font-semibold block mb-1">SIGNAL TITLE</label>
               <input
@@ -265,7 +268,7 @@ export default function SignalsPage() {
             </div>
           )}
         </div>
-      </div>
+      </div>}
       <section className="border border-line bg-panel p-5">
         <h2 className="font-display font-semibold text-paper">Saved signals</h2>
         {feedError && <p role="alert" className="text-alert">Saved signals unavailable.</p>}

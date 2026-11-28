@@ -17,7 +17,8 @@ def test_analyst_chat_persists_context_and_real_citations(tmp_path, monkeypatch)
     Base.metadata.create_all(engine)
     session = sessionmaker(bind=engine, autoflush=False)
     monkeypatch.setattr(gateway, "SessionLocal", session)
-    monkeypatch.setenv("SIGNAL_ANALYST_TOKEN", "analyst-fixture")
+    monkeypatch.setenv("SIGNAL_ADMIN_TOKEN", "admin-fixture")
+    monkeypatch.setenv("LLM_PROVIDER", "groq")
     monkeypatch.setenv("GROQ_API_KEY", "provider-fixture")
     monkeypatch.setenv("GROQ_FREE_TIER_CONFIRMED", "1")
     monkeypatch.setenv("GROQ_DAILY_TOKEN_BUDGET", "500000")
@@ -46,20 +47,21 @@ def test_analyst_chat_persists_context_and_real_citations(tmp_path, monkeypatch)
     monkeypatch.setattr(gateway, "request", substitute)
     monkeypatch.setitem(app.dependency_overrides, get_db, test_db)
     client = TestClient(app)
-    headers = {"Authorization": "Bearer analyst-fixture"}
-    assert client.get("/api/assistant/conversations").status_code == 401
-    assert client.get("/api/intelmap/catalog").status_code == 401
-    first = client.post("/api/assistant/messages", headers=headers, json={"message": "Explain the Japan port update"})
+    headers = {"Authorization": "Bearer admin-fixture"}
+    assert client.get("/api/assistant/conversations").json() == []
+    assert client.get("/api/intelmap/catalog").status_code == 200
+    assert client.get("/api/intelmap/infrastructure").status_code == 401
+    first = client.post("/api/assistant/messages", json={"message": "Explain the Japan port update"})
     assert first.status_code == 200
     identifier = first.json()["id"]
     assert first.json()["messages"][1]["sources"][0]["url"] == "https://example.org/japan-port"
-    result = client.post("/api/assistant/messages", headers=headers,
+    result = client.post("/api/assistant/messages",
                          json={"message": "Can you elaborate?", "conversation_id": identifier})
     assert result.status_code == 200
     assert len(result.json()["messages"]) == 4
-    assert client.get("/api/assistant/conversations/" + identifier, headers=headers).json() == result.json()
+    assert client.get("/api/assistant/conversations/" + identifier).json() == result.json()
 
-    request = client.post("/api/intelmap/generate", headers=headers, json={"signal_id": signal_id})
+    request = client.post("/api/intelmap/generate", json={"signal_id": signal_id})
     assert request.status_code == 202
     manual = client.post("/api/intelmap/generate", headers=headers, json={"manual": {
         "title": "Trade negotiations", "description": "The user reports a new bilateral trade negotiation.",

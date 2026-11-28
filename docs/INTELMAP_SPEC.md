@@ -51,3 +51,26 @@ generation, cache reuse, snapshot-independent article retrieval, job deduplicati
 stages and persisted branching forecasts with controlled provider responses. The market tests
 cover daily comparison, last-good data and missing quotes. Run `python -m pytest -q` in the
 repository root and `npm ci && npm run build` in `frontend/`.
+
+## Country intelligence and public access
+
+The country map combines Natural Earth's 1:50m boundaries via World Atlas with a small
+set of 1:10m Natural Earth territory outlines. The country catalogue supplies ISO identifiers,
+geographic context and a single dashboard region per entry. Its explicit classification is
+in `data/countries.json` and uses metadata from the CC0 Countries dataset. Regional assignment
+is a navigation convention. [Natural Earth terms](https://www.naturalearthdata.com/about/terms-of-use/) ·
+[Countries dataset](https://github.com/mledoze/countries)
+
+Country analysis reuses archived publisher and saved OSINT records, matched through structured
+country tags, aliases, capitals and associated institutions. The job retains its country and
+source set, runs the existing assessment, draft and challenge stages, and publishes forecasts
+with append-only probability revisions and resolutions. A new source set can trigger a later
+assessment. The YES/NO display uses the existing probability and its complement. A child
+scenario is conditional on its parent. A subsequent report can support or weaken a forecast.
+Resolution still requires an authorized review of objective criteria and subsequent evidence.
+
+Public generation uses PostgreSQL-backed request counters and a shared conservative provider
+budget. Public routes have no analyst credential dependency. Administration and scheduler
+operations retain their separate credentials. No database alteration is needed for an
+initialized deployment. Tests exercise country source matching, anonymous country chat and
+follow-up state, safeguarded administration, bounded requests, and country forecast publication.

@@ -1,5 +1,6 @@
 "use client";
 
+import ProbabilityBar, { forecastQuestion } from "@/components/ProbabilityBar";
 import { useState, type FormEvent } from "react";
 import { api, day, label, percent, type Article, type Forecast, type MapDetails } from "./types";
 
@@ -18,8 +19,8 @@ function List({ title, items }: { title: string; items: string[] }) {
   </ul></section>;
 }
 
-export default function Assessment({ map, forecast, history, onReview }: {
-  map: MapDetails; forecast?: Forecast; history: Article[]; onReview: () => void;
+export default function Assessment({ map, forecast, history, onReview, adminToken }: {
+  map: MapDetails; forecast?: Forecast; history: Article[]; onReview: () => void; adminToken?: string;
 }) {
   const [review, setReview] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -40,6 +41,7 @@ export default function Assessment({ map, forecast, history, onReview }: {
 
   const item = forecast;
   const initial = item.original;
+  const adminHeaders = { "Content-Type": "application/json", Authorization: `Bearer ${adminToken || ""}` };
   const field = "mt-1 w-full border border-line bg-ink p-2 text-paper";
   async function submitSource(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -47,7 +49,7 @@ export default function Assessment({ map, forecast, history, onReview }: {
     setBusy(true);
     setSourceMessage("");
     try {
-      const source = await api<Article>("sources", { method: "POST", headers: {"Content-Type": "application/json"},
+      const source = await api<Article>("sources", { method: "POST", headers: adminHeaders,
         body: JSON.stringify({ title: form.get("title"), publisher: form.get("publisher"),
           url: form.get("url"), excerpt: form.get("excerpt"),
           published_at: new Date(String(form.get("published_at"))).toISOString() }) });
@@ -65,7 +67,7 @@ export default function Assessment({ map, forecast, history, onReview }: {
     setBusy(true);
     setRevisionMessage("");
     try {
-      await api(`forecasts/${item.id}/bayesian-revision`, { method: "POST", headers: {"Content-Type": "application/json"},
+      await api(`forecasts/${item.id}/bayesian-revision`, { method: "POST", headers: adminHeaders,
         body: JSON.stringify({ evidence_id: form.get("evidence_id"),
           likelihood_ratio: Number(form.get("likelihood_ratio")), rationale: form.get("rationale") }) });
       setRevising(false);
@@ -82,7 +84,7 @@ export default function Assessment({ map, forecast, history, onReview }: {
     setBusy(true);
     setMessage("");
     try {
-      await api(`forecasts/${item.id}/resolve`, { method: "POST", headers: {"Content-Type": "application/json"},
+      await api(`forecasts/${item.id}/resolve`, { method: "POST", headers: adminHeaders,
         body: JSON.stringify({ status: form.get("status"), article_id: form.get("article_id") || null,
           reasoning: form.get("reasoning"), credibility: form.get("credibility"),
           criteria_verified: form.get("criteria_verified") === "on" }) });
@@ -96,7 +98,8 @@ export default function Assessment({ map, forecast, history, onReview }: {
   }
   return <aside className="max-h-[680px] space-y-4 overflow-auto border border-line bg-panel p-5 text-sm text-paper-dim">
     <h2 className="font-display text-lg text-paper">{initial.title}</h2>
-    <p className="text-caution">{percent(item.probability)} · {item.parent_id ? "Conditional on parent" : "Marginal"} · Uncalibrated model estimate</p>
+    {!initial.title.endsWith("?") && <p>{forecastQuestion(item)}</p>}
+    <ProbabilityBar forecast={item} />
     {item.joint_probability !== null && <p>Joint pathway estimate {percent(item.joint_probability)}</p>}
     <p>{label(item.verification_state)} · {initial.domain} · Deadline {day(item.deadline)} UTC</p>
     {item.last_evaluated_at && <p>Last evaluated {day(item.last_evaluated_at)} UTC</p>}
@@ -119,7 +122,7 @@ export default function Assessment({ map, forecast, history, onReview }: {
         <p>{revision.rationale}</p></div>)}
       <p>Original estimate {percent(initial.probability)} · {day(item.issued_at)}</p>
     </section>
-    {!item.resolution && item.verification_state !== "expired" && item.evidence.length > 0 && <>
+    {adminToken !== undefined && !item.resolution && item.verification_state !== "expired" && item.evidence.length > 0 && <>
       <button className="btn btn-ghost" type="button" onClick={() => setRevising(value => !value)}>
         {revising ? "Close probability review" : "Record Bayesian revision"}
       </button>
@@ -138,7 +141,7 @@ export default function Assessment({ map, forecast, history, onReview }: {
     {item.resolution ? <section><h3 className="font-semibold text-paper">Analyst resolution</h3>
       <p>{item.resolution.reasoning}</p><p>{item.resolution.credibility}</p>
       {item.resolution.article && <Source article={item.resolution.article} />}
-    </section> : <button className="btn btn-ghost" onClick={() => setReview(value => !value)}>{review ? "Close review" : "Review outcome"}</button>}
+    </section> : adminToken !== undefined && <button className="btn btn-ghost" onClick={() => setReview(value => !value)}>{review ? "Close review" : "Review outcome"}</button>}
     {review && <details className="space-y-2">
       <summary className="cursor-pointer text-signal">Archive a primary source</summary>
       <form className="grid gap-2" onSubmit={submitSource}>

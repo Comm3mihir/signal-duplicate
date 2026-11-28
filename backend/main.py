@@ -17,7 +17,7 @@ from backend.api import organisations, signals, risks, transformation, chat, int
 from backend.research.world_intelligence import REFRESH_SECONDS, refresh
 from backend.intelmap.jobs import archive_articles, process_one
 
-from backend.intelmap.access import production
+from backend.intelmap.access import RequestSizeLimit, production
 
 PRODUCTION = production()
 
@@ -83,6 +83,8 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan
 )
+
+app.add_middleware(RequestSizeLimit)
 
 # Enable CORS for Next.js frontend
 cors = os.getenv("SIGNAL_CORS_ORIGINS", "")

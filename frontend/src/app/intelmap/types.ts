@@ -1,4 +1,4 @@
-import { analystApi } from "@/lib/analyst-api";
+import { signalApi } from "@/lib/signal-api";
 
 export type Article = { id: string; title: string; excerpt: string; publisher: string; url: string; published_at: string; provenance?: string; date_is_retrieval_time?: boolean };
 export type Evidence = { id: string; article: Article; stance: string; reasoning: string; at: string };
@@ -8,7 +8,7 @@ export type Forecast = {
   map_id: string;
   parent_id: string | null;
   original: {
-    title: string; domain: string; scenario: string; probability: number; reasoning: string;
+    title: string; domain: string; scenario: string; probability: number; reasoning: string; horizon_days: number;
     assumptions: string[]; alternatives: string[]; weaknesses: string[]; confirm_if: string; refute_if: string;
     provenance: { provider: string; model: string };
   };
@@ -28,7 +28,9 @@ export type MapDetails = {
   id: string;
   previous_map_id: string | null;
   next_map_ids: string[];
-  event: { title: string; date: string; classification: string; actors: string[]; regions: string[]; reported_developments: string[]; unverified_claims: string[] };
+  event: { title: string; date: string; classification: string; actors: string[]; regions: string[]; reported_developments: string[]; unverified_claims: string[];
+    geopolitical_situation?: string; political_and_economic_developments?: string[]; strategic_risks?: string[];
+    potential_developments?: string[]; event_relationships?: string[] };
   articles: Article[];
   forecasts: Forecast[];
 };
@@ -56,5 +58,5 @@ export const day = (value: string) => value.slice(0, 10);
 export const percent = (value: number) => `${(value * 100).toFixed(0)}%`;
 
 export async function api<T>(path: string, options?: RequestInit): Promise<T> {
-  return analystApi<T>(`/api/intelmap/${path}`, options);
+  return signalApi<T>(`/api/intelmap/${path}`, options);
 }

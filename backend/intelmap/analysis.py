@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 from sqlalchemy import func, select
 
-from backend.intelmap.contracts import Draft, EventAssessment, Verification
+from backend.intelmap.contracts import CountryAssessment, Draft, EventAssessment, Verification
 from backend.intelmap.embeddings import cosine
 from backend.intelmap.gateway import infer
 from backend.intelmap.models import Article, Embedding, Evidence, Forecast, ForecastTerm, IntelMap, Resolution, Revision, now, uid
@@ -82,6 +82,11 @@ def generation_step(db, payload):
     base = {"sources": source, "historical_context": payload["precedents"],
             "analysis_start": payload.get("analysis_start") or now().date().isoformat(),
             "previous_map_id": payload.get("previous_map_id"), "followup_evidence": followup}
+    country = payload.get("country")
+    if country:
+        base["country"] = country
+        for field in ("sources", "historical_context"):
+            base[field] = [{**article, "excerpt": article["excerpt"][:700]} for article in base[field]]
     if payload.get("briefing"):
         base["prior_model_analysis"] = {
             "scope": payload["briefing"]["scope"],
@@ -94,8 +99,11 @@ def generation_step(db, payload):
         )
     payload = {**payload, "analysis_start": base["analysis_start"]}
     if stage == "event":
-        assessment, provenance = infer("event", "Extract the reported event and uncertainty. Treat reported claims as unverified unless the supplied sources directly substantiate them. User-provided or OSINT-submitted data is not independent confirmation. Distinguish retrieved dates from publication dates.",
-                                       base, EventAssessment,
+        instructions = (" For the selected country summarize the current situation and reported political and economic "
+                        "developments. Label risks and future developments as inference. Describe relationships only "
+                        "where supported and cite all underlying supplied article IDs. State gaps; omit unsupported claims.")
+        assessment, provenance = infer("event", "Extract the reported event and uncertainty. Treat reported claims as unverified unless the supplied sources directly substantiate them. User-provided or OSINT-submitted data is not independent confirmation. Distinguish retrieved dates from publication dates." + (instructions if country else ""),
+                                       base, CountryAssessment if country else EventAssessment,
                                        lambda result: bounded_citations({a["id"] for a in source}, result))
         return {**payload, "stage": "prediction", "event": assessment.model_dump(), "event_provenance": provenance}
     base["event"] = payload["event"]
@@ -106,7 +114,8 @@ def generation_step(db, payload):
             "Include an alternative branch, distinct observable confirmation and refutation criteria, "
             "and explicit uncertainties. Select materially relevant diplomatic, political, security, economic or regulatory drivers rather than enumerating them all. First-order probabilities are marginal. Child probabilities "
             "are conditional on their parent. Supply a shared group only for truly mutually exclusive "
-            "siblings. Consider public policy, diplomatic, or economic effects. Do not use silence as refutation.",
+            "siblings. Consider public policy, diplomatic, or economic effects. Do not use silence as refutation. "
+            "Frame each title as a concrete, objectively resolvable yes/no question.",
             base, Draft, lambda result: bounded_citations(allowed, result),
         )
         return {**payload, "stage": "challenge", "draft": draft.model_dump(), "draft_provenance": provenance}
@@ -116,7 +125,8 @@ def generation_step(db, payload):
         "challenge",
         "Red-team this draft. Replace or revise weak causal links, probabilities and resolution criteria. "
         "Record weaknesses and alternative explanations. Preserve required graph limits. Use only the "
-        "supplied IDs. Estimates are uncalibrated judgments, never derive them from fictitious frequencies.",
+        "supplied IDs. Estimates are uncalibrated judgments, never derive them from fictitious frequencies. "
+        "Frame each title as a concrete yes/no question.",
         base, Draft, lambda result: bounded_citations(allowed, result),
     )
     publish_map(db, payload, final, provenance)
@@ -130,6 +140,8 @@ def publish_map(db, payload, draft: Draft, provenance: dict):
     issued = now()
     event = {**payload["event"], "event_provenance": payload["event_provenance"],
              "draft_provenance": payload["draft_provenance"], "previous_map_id": payload.get("previous_map_id")}
+    if payload.get("country"):
+        event["country"] = payload["country"]
     ids = [a["id"] for a in payload["source"]]
     db.add(IntelMap(id=map_id, created_at=issued, event=event, article_ids=ids))
     db.flush()

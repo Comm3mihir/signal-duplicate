@@ -3,10 +3,9 @@
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import AnalystAccess from "@/components/AnalystAccess";
 import ArticleImage from "@/components/ArticleImage";
 import { apiUrl } from "@/lib/api-url";
-import { analystApi } from "@/lib/analyst-api";
+import { signalApi } from "@/lib/signal-api";
 import Graph from "../../intelmap/Graph";
 import type { MapDetails } from "../../intelmap/types";
 
@@ -49,7 +48,6 @@ function ArticleBriefing({ path }: { path: string }) {
   const [briefError, setBriefError] = useState("");
   const [mapError, setMapError] = useState("");
   const [busy, setBusy] = useState<"briefing" | "intelmap" | null>(null);
-  const [access, setAccess] = useState(0);
   const queued = job?.state === "queued" || job?.state === "running";
   const completedMapId = job?.state === "complete" ? job.map_id : "";
 
@@ -76,7 +74,7 @@ function ArticleBriefing({ path }: { path: string }) {
       if (checking) return;
       checking = true;
       try {
-        const result = await analystApi<Job | null>(`${path}/intelmap`, { signal: controller.signal });
+        const result = await signalApi<Job | null>(`${path}/intelmap`, { signal: controller.signal });
         if (!controller.signal.aborted) { setJob(result); if (queued) setMapError(""); }
       } catch (reason) {
         if (queued && !controller.signal.aborted) setMapError((reason as Error).message);
@@ -87,25 +85,25 @@ function ArticleBriefing({ path }: { path: string }) {
     check();
     const timer = queued ? setInterval(check, 8000) : undefined;
     return () => { controller.abort(); clearInterval(timer); };
-  }, [path, briefing, queued, access, busy]);
+  }, [path, briefing, queued, busy]);
 
   useEffect(() => {
     if (!completedMapId) return;
     const controller = new AbortController();
-    analystApi<MapDetails>(`/api/intelmap/maps/${completedMapId}`, { signal: controller.signal })
+    signalApi<MapDetails>(`/api/intelmap/maps/${completedMapId}`, { signal: controller.signal })
       .then(result => { if (!controller.signal.aborted) { setMap(result); setMapError(""); } })
       .catch(reason => { if (!controller.signal.aborted) setMapError(reason.message); });
     return () => controller.abort();
-  }, [completedMapId, access]);
+  }, [completedMapId]);
 
   async function generate(kind: "briefing" | "intelmap") {
     setBusy(kind);
     const reportError = kind === "briefing" ? setBriefError : setMapError;
     reportError("");
     try {
-      const saved = briefing || await analystApi<Briefing>(`${path}/briefing`, { method: "POST" });
+      const saved = briefing || await signalApi<Briefing>(`${path}/briefing`, { method: "POST" });
       setBriefing(saved);
-      if (kind === "intelmap") setJob(await analystApi<Job>(`${path}/intelmap`, { method: "POST" }));
+      if (kind === "intelmap") setJob(await signalApi<Job>(`${path}/intelmap`, { method: "POST" }));
     } catch (reason) {
       reportError((reason as Error).message);
     } finally {
@@ -133,7 +131,6 @@ function ArticleBriefing({ path }: { path: string }) {
           className="aspect-[4/3] w-full max-w-[220px] !rounded-xl border border-line" />
       </header>
 
-      <AnalystAccess onChange={() => { setAccess(value => value + 1); setBriefError(""); setMapError(""); }} />
       <section aria-labelledby="briefing" className="space-y-4 !rounded-xl border border-line bg-panel p-5 sm:p-7">
         <h2 id="briefing" className="font-display text-xl font-semibold">Intelligence briefing</h2>
         {!briefing && <button type="button" className="btn btn-ghost" disabled={!!busy}

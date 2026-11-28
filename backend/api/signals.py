@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from typing import List, Dict, Any
+from backend.intelmap.access import admin_db
 from backend.models.database import get_db, ExternalSignalModel, EvidenceSnippetModel, DependencyModel, BusinessProcessModel, RiskAssessmentModel, TransformationOpportunityModel, InitiativeModel
 from backend.models.schemas import ExternalSignalSchema, IngestSignalRequest, DynamicAnalysisResponse, EvidenceSnippetSchema, RiskAssessmentSchema, TransformationOpportunitySchema, InitiativeSchema, DependencySchema, BusinessProcessSchema
 from backend.research.osint_collector import OSINTCollector
@@ -14,7 +15,7 @@ def get_signals(db: Session = Depends(get_db)):
     return db.query(ExternalSignalModel).order_by(ExternalSignalModel.created_at.desc()).all()
 
 @router.post("/ingest-dynamic", response_model=DynamicAnalysisResponse)
-def ingest_dynamic_signal(req: IngestSignalRequest, db: Session = Depends(get_db)):
+def ingest_dynamic_signal(req: IngestSignalRequest, db: Session = Depends(admin_db)):
     """
     DYNAMIC PROCESSING SURPRISE RECORD TEST PIPELINE
     In-gests unseen signal/event -> Entity Extraction -> Impact Traversal -> Risk Calculation -> Evidence Storage -> Transformation Plan.
