@@ -1,6 +1,9 @@
 "use client";
 
 import { AdminCredential, useAdminControls } from "@/components/AdminControls";
+import AssistantPanel from "@/components/AssistantPanel";
+import { type ResearchSource } from "@/components/ResearchWorkspace";
+import { signalApi } from "@/lib/signal-api";
 import ProbabilityBar from "@/components/ProbabilityBar";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import Assessment, { Source } from "./Assessment";
@@ -9,6 +12,14 @@ import { api, day, label, percent, type Article, type Catalog, type Forecast, ty
 
 const views = ["Generate", "Explore", "Track", "Evaluate", "Infrastructure"] as const;
 type View = typeof views[number];
+
+function jobLabel(job: Catalog["jobs"][number] | null) {
+  if (!job || (job.stage === "event" && job.state === "queued")) return "Queued";
+  if (job.state === "failed") return "Failed";
+  if (job.state === "complete") return "Completed";
+  return ({ event: "Analysing sources", prediction: "Generating scenarios", challenge: "Reviewing scenarios",
+    calculate: "Calculating likelihoods", build: "Building IntelMap" } as Record<string, string>)[job.stage] || "Queued";
+}
 
 function Performance({ title, score }: { title: string; score: Score }) {
   return <section className="space-y-2 border border-line bg-panel p-4">
@@ -46,6 +57,10 @@ export default function IntelMapPage() {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [waiting, setWaiting] = useState("");
+  const [activeJob, setActiveJob] = useState<Catalog["jobs"][number] | null>(null);
+  const [researchSources, setResearchSources] = useState<ResearchSource[]>([]);
+  const [question, setQuestion] = useState("");
+  const [alternative, setAlternative] = useState("");
   const [signalId, setSignalId] = useState("");
   const [inputMode, setInputMode] = useState<"articles" | "url" | "manual" | "signal">("articles");
 
@@ -54,6 +69,9 @@ export default function IntelMapPage() {
     const articleId = params.get("article");
     const initialMap = params.get("map");
     const signal = params.get("signal");
+    const uploaded = params.get("sources");
+    if (uploaded) setChecked(uploaded.split(",").slice(0, 8));
+    signalApi<ResearchSource[]>("/api/research/sources").then(setResearchSources).catch(() => {});
     if (signal) { setSignalId(signal); setInputMode("signal"); }
     if (articleId) setChecked([articleId]);
     if (initialMap) {
@@ -79,13 +97,30 @@ export default function IntelMapPage() {
   }, []);
 
   useEffect(() => {
-    if (waiting && catalog?.maps.some(item => item.id === waiting)) {
-      setMapId(waiting);
-      setSelected("event");
-      setView("Explore");
-      setWaiting("");
-    }
-  }, [catalog, waiting]);
+    if (!waiting) return;
+    const controller = new AbortController();
+    let inFlight = false;
+    const poll = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const job = await api<Catalog["jobs"][number]>(`jobs/${waiting}`, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        setActiveJob(job);
+        if (job.state === "complete") {
+          setMapId(job.map_id);
+          setSelected("event");
+          setView("Explore");
+          setWaiting("");
+        } else if (job.state === "failed") setWaiting("");
+      } catch (reason) {
+        if (!controller.signal.aborted) setError((reason as Error).message);
+      } finally { inFlight = false; }
+    };
+    poll();
+    const timer = setInterval(poll, 3500);
+    return () => { controller.abort(); clearInterval(timer); };
+  }, [waiting]);
 
   const refreshView = useCallback(async () => {
     setError("");
@@ -113,12 +148,14 @@ export default function IntelMapPage() {
   const articles = Array.from(new Map([
     ...(catalog?.events.flatMap(event => event.articles) || []),
     ...(catalog?.history || []),
+    ...researchSources,
   ].map(article => [article.id, article])).values());
   const selectedArticles = articles.filter(article => checked.includes(article.id));
   const matching = articles.filter(article => `${article.title} ${article.publisher}`.toLowerCase().includes(query.toLowerCase())).slice(0, 24);
 
   function openMap(id: string, node = "event") {
     setMapId(id);
+    setAlternative("");
     setSelected(node);
     setView("Explore");
   }
@@ -127,12 +164,13 @@ export default function IntelMapPage() {
     setSaving(true);
     setError("");
     try {
-      const result = await api<{ map_id: string; state: string }>("generate", {
+      const result = await api<{ job_id: string; map_id: string; state: string }>("generate", {
         method: "POST", headers: { "Content-Type": "application/json", ...(admin.enabled && (input.manual || input.article_url) ? { Authorization: `Bearer ${admin.token}` } : {}) }, body: JSON.stringify(input),
       });
       if (result.state === "complete") openMap(result.map_id);
       else {
-        setWaiting(result.map_id);
+        setActiveJob(null);
+        setWaiting(result.job_id);
         setCatalog(await api<Catalog>("catalog"));
       }
     } catch (reason) {
@@ -210,10 +248,14 @@ export default function IntelMapPage() {
             <p className="pl-5 text-xs text-paper-dim">{article.publisher} · {day(article.published_at)}</p>
           </li>)}
         </ul>
-        <button type="button" className="btn btn-primary" disabled={saving || !selectedArticles.length}
-          onClick={() => generate({ article_ids: selectedArticles.map(article => article.id) })}>{saving ? "Queuing…" : "Generate IntelMap"}</button>
+        <label className="block text-sm text-paper-dim">Research question (optional)
+          <input value={question} maxLength={400} onChange={event => setQuestion(event.target.value)} className="mt-1 w-full border border-line bg-ink p-2 text-paper" />
+        </label>
+        <button type="button" className="btn btn-primary" disabled={saving || !!waiting || (!selectedArticles.length && !question.trim()) || (question.trim().length > 0 && question.trim().length < 8)}
+          onClick={() => generate({ article_ids: selectedArticles.map(article => article.id), ...(question.trim() ? { question: question.trim() } : {}) })}>{saving ? "Queuing…" : "Generate IntelMap"}</button>
         </>}
-        {waiting && <p role="status" className="text-sm text-paper-dim">Request queued. The map opens when generation finishes.</p>}
+        {waiting && <p role="status" className="text-sm text-paper-dim">{jobLabel(activeJob)}</p>}
+        {activeJob?.error && <p role="alert" className="text-caution">{activeJob.error}</p>}
       </section>
       <div className="space-y-4">
         <section className="space-y-2 border border-line bg-panel p-4">
@@ -228,8 +270,12 @@ export default function IntelMapPage() {
         {!!catalog?.jobs.length && <section className="space-y-2 border border-line bg-panel p-4">
           <h2 className="font-semibold text-paper">Generation queue</h2>
           {catalog.jobs.map(job => <div className="border-t border-line pt-2 text-sm text-paper-dim" key={job.id}>
-            <p>{job.title}</p><p>{label(job.state)} · {label(job.stage)}</p>
+            <p>{job.title}</p><p>{jobLabel(job)}</p>
             {job.error && <p className="text-caution">{job.error}</p>}
+            {job.state === "failed" && <button className="btn btn-ghost" type="button" onClick={async () => {
+              try { setActiveJob(await api<Catalog["jobs"][number]>(`jobs/${job.id}/retry`, { method: "POST" })); setWaiting(job.id); }
+              catch (reason) { setError((reason as Error).message); }
+            }}>Retry generation</button>}
           </div>)}
         </section>}
       </div>
@@ -254,6 +300,21 @@ export default function IntelMapPage() {
         <Assessment key={selected} map={map} forecast={map.forecasts.find(item => item.id === selected)}
           history={catalog?.history || []} onReview={refreshView} adminToken={admin.enabled ? admin.token : undefined} />
       </div>}
+      {map?.id === mapId && <details className="space-y-3 border border-line bg-panel p-4">
+        <summary className="cursor-pointer font-semibold">Generate an alternative version</summary>
+        <label className="block text-sm text-paper-dim">Alternative hypothesis
+          <input value={alternative} maxLength={400} onChange={event => setAlternative(event.target.value)}
+            className="mt-1 w-full border border-line bg-ink p-2 text-paper" />
+        </label>
+        <button type="button" className="btn btn-ghost" disabled={saving || !!waiting || alternative.trim().length < 8}
+          onClick={() => generate({ previous_map_id: mapId, question: alternative.trim() })}>Generate alternative IntelMap</button>
+        {waiting && <p role="status" className="text-sm text-paper-dim">{jobLabel(activeJob)}</p>}
+        {activeJob?.state === "failed" && <p role="alert" className="text-caution">{activeJob.error} Use Retry generation in the Generate tab.</p>}
+      </details>}
+      {map?.id === mapId && <details className="space-y-3 border border-line bg-panel p-4">
+        <summary className="cursor-pointer font-semibold">Ask about this IntelMap</summary>
+        <AssistantPanel key={mapId} mapId={mapId} />
+      </details>}
       {!mapId && <p className="text-paper-dim">Choose a saved map or generate one from collected reporting.</p>}
     </>}
 

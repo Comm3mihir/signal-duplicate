@@ -76,16 +76,17 @@ class RequestSizeLimit:
 
     async def __call__(self, scope, receive, send):
         path = scope.get("path", "")
-        protected = path.startswith(("/api/assistant/", "/api/intelmap/", "/api/intelligence/"))
+        protected = path.startswith(("/api/assistant/", "/api/intelmap/", "/api/intelligence/", "/api/research/"))
         if scope["type"] != "http" or scope["method"] != "POST" or not protected:
             return await self.app(scope, receive, send)
+        maximum = 5_000_000 if path == "/api/research/upload" else self.maximum
         body = bytearray()
         while True:
             message = await receive()
             if message["type"] == "http.disconnect":
                 return
             chunk = message.get("body", b"")
-            if len(body) + len(chunk) > self.maximum:
+            if len(body) + len(chunk) > maximum:
                 return await JSONResponse({"detail": "Request is too large."}, status_code=413)(scope, receive, send)
             body.extend(chunk)
             if not message.get("more_body", False):

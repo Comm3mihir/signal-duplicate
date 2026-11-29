@@ -79,7 +79,7 @@ def country_articles(db, country, limit=50):
     snapshot = read_record(db, "snapshot", {})
     items = {article["id"]: article for event in snapshot.get("events", []) for article in event["articles"]}
     cutoff = now() - timedelta(days=30)
-    for row in db.query(Article).filter(Article.published_at >= cutoff).order_by(Article.published_at.desc()).limit(1200):
+    for row in db.query(Article).filter(Article.data["research_owner"].as_string().is_(None), Article.published_at >= cutoff).order_by(Article.published_at.desc()).limit(1200):
         if row.data.get("provenance") in {"manual", "retrieved_url", "analyst_submitted"}:
             continue
         items.setdefault(row.id, row.data)

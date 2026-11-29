@@ -10,6 +10,7 @@ export type Forecast = {
   original: {
     title: string; domain: string; scenario: string; probability: number; reasoning: string; horizon_days: number;
     assumptions: string[]; alternatives: string[]; weaknesses: string[]; confirm_if: string; refute_if: string;
+    methodology?: { version: string; prior: number; prior_basis: string; uncertainty: string; half_life_days: number };
     provenance: { provider: string; model: string };
   };
   probability: number;

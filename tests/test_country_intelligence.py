@@ -100,7 +100,7 @@ def test_public_country_assistant_and_tracking(monkeypatch, tmp_path):
     assert job.status_code == 202, job.text
     assert client.post(path + "/analysis").json() == job.json()
     with session() as db:
-        for _ in range(3):
+        for _ in range(5):
             assert process_one(db)
     assert client.get(path + "/analysis").json()["state"] == "complete"
     result = client.get("/api/intelmap/maps/" + job.json()["map_id"]).json()
