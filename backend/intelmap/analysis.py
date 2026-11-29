@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 from backend.intelmap.contracts import CountryAssessment, Draft, EventAssessment, Verification
 from backend.intelmap.embeddings import cosine
 from backend.intelmap.gateway import infer
+from backend.intelmap.likelihood import estimate
 from backend.intelmap.models import Article, Embedding, Evidence, Forecast, ForecastTerm, IntelMap, Resolution, Revision, now, uid
 from backend.research.world_intelligence import article_date, headline_terms
 
@@ -29,6 +30,18 @@ def terms(value: str) -> set[str]:
     return headline_terms(value) - {"new", "say", "says", "latest", "report", "official", "will", "could"}
 
 
+def relevant_excerpt(content: str, query: set[str], limit=900) -> str:
+    if not query or len(content) <= limit:
+        return content[:limit]
+    chunks = [(content[start:start + limit], start) for start in range(0, len(content), limit - 120)]
+    excerpt, start = max(chunks, key=lambda item: (len(query & terms(item[0])), -item[1]))
+    if not start:
+        return excerpt
+    section = list(re.finditer(r"(?m)^(?:Page \d+|Sheet: [^\n]+)$", content[:start]))
+    label = f"{section[-1].group()} · " if section else ""
+    return f"{label}Excerpt at character {start + 1}\n{excerpt}"[:limit]
+
+
 def context(article: Article) -> dict:
     data = article.data
     return {**{key: data[key] for key in ("id", "title", "publisher", "published_at", "regions", "topics")},
@@ -42,7 +55,7 @@ def historical_candidates(db, source: list[dict]) -> list[dict]:
     regions = {name for item in source for name in item["regions"]}
     source_ids = {item["id"] for item in source}
     source_titles = {unique_article_key(item) for item in source}
-    rows = (db.query(Article).filter(Article.published_at < min(article_date(r["published_at"]) for r in source))
+    rows = (db.query(Article).filter(Article.data["research_owner"].as_string().is_(None), Article.published_at < min(article_date(r["published_at"]) for r in source))
             .order_by(Article.published_at.desc()).limit(500).all())
     source_vector = db.get(Embedding, f'article:{source[0]["id"]}')
     vectors = {row.id: row for row in db.query(Embedding).filter(
@@ -82,11 +95,13 @@ def generation_step(db, payload):
     base = {"sources": source, "historical_context": payload["precedents"],
             "analysis_start": payload.get("analysis_start") or now().date().isoformat(),
             "previous_map_id": payload.get("previous_map_id"), "followup_evidence": followup}
+    for field in ("sources", "historical_context", "followup_evidence"):
+        base[field] = [{**article, "excerpt": article["excerpt"][:700]} for article in base[field]]
+    if payload.get("question"):
+        base["research_question"] = payload["question"]
     country = payload.get("country")
     if country:
         base["country"] = country
-        for field in ("sources", "historical_context"):
-            base[field] = [{**article, "excerpt": article["excerpt"][:700]} for article in base[field]]
     if payload.get("briefing"):
         base["prior_model_analysis"] = {
             "scope": payload["briefing"]["scope"],
@@ -107,30 +122,52 @@ def generation_step(db, payload):
                                        lambda result: bounded_citations({a["id"] for a in source}, result))
         return {**payload, "stage": "prediction", "event": assessment.model_dump(), "event_provenance": provenance}
     base["event"] = payload["event"]
+    if stage == "calculate":
+        draft = Draft.model_validate(payload["final"])
+        articles = {row.id: row for row in db.query(Article).filter(Article.id.in_(allowed))}
+        estimates = {pred.key: estimate(articles, pred.support_ids, pred.contradict_ids) for pred in draft.predictions}
+        groups = {}
+        for pred in draft.predictions:
+            if pred.exclusive_group:
+                groups.setdefault((pred.parent, pred.exclusive_group), []).append(pred)
+        for group in groups.values():
+            if len(group) < 2:
+                continue
+            total = sum(estimates[pred.key][0] for pred in group)
+            exhaustive = all(pred.exhaustive for pred in group)
+            if exhaustive or total > 1:
+                for pred in group:
+                    value, method = estimates[pred.key]
+                    estimates[pred.key] = (value / total, {**method, "normalization": "exhaustive" if exhaustive else "exclusive"})
+        return {**payload, "stage": "build", "estimates": estimates}
+    if stage == "build":
+        publish_map(db, payload, Draft.model_validate(payload["final"]), payload["final_provenance"])
+        return None
     if stage == "prediction":
         draft, provenance = infer(
             "prediction",
             "Generate 3–5 first-order predictions with secondary consequences and a third level only when causally justified. "
             "Include an alternative branch, distinct observable confirmation and refutation criteria, "
-            "and explicit uncertainties. Select materially relevant diplomatic, political, security, economic or regulatory drivers rather than enumerating them all. First-order probabilities are marginal. Child probabilities "
+            "and explicit uncertainties. Select materially relevant diplomatic, political, security, economic or regulatory drivers rather than enumerating them all. First-order scenarios are marginal. Child scenarios "
             "are conditional on their parent. Supply a shared group only for truly mutually exclusive "
-            "siblings. Consider public policy, diplomatic, or economic effects. Do not use silence as refutation. "
+            "siblings. Mark exhaustive only if the group covers every possible outcome. Do not supply probabilities. Consider public policy, diplomatic, or economic effects. Do not use silence as refutation. "
             "Frame each title as a concrete, objectively resolvable yes/no question.",
             base, Draft, lambda result: bounded_citations(allowed, result),
         )
         return {**payload, "stage": "challenge", "draft": draft.model_dump(), "draft_provenance": provenance}
 
-    base["draft"] = payload["draft"]
+    base["draft"] = {**payload["draft"], "predictions": [
+        {key: value for key, value in item.items() if key != "probability"} for item in payload["draft"]["predictions"]
+    ]}
     final, provenance = infer(
         "challenge",
-        "Red-team this draft. Replace or revise weak causal links, probabilities and resolution criteria. "
+        "Red-team this draft. Replace or revise weak causal links and resolution criteria. Do not supply probabilities. "
         "Record weaknesses and alternative explanations. Preserve required graph limits. Use only the "
         "supplied IDs. Estimates are uncalibrated judgments, never derive them from fictitious frequencies. "
         "Frame each title as a concrete yes/no question.",
         base, Draft, lambda result: bounded_citations(allowed, result),
     )
-    publish_map(db, payload, final, provenance)
-    return None
+    return {**payload, "stage": "calculate", "final": final.model_dump(), "final_provenance": provenance}
 
 
 def publish_map(db, payload, draft: Draft, provenance: dict):
@@ -139,7 +176,10 @@ def publish_map(db, payload, draft: Draft, provenance: dict):
         return
     issued = now()
     event = {**payload["event"], "event_provenance": payload["event_provenance"],
-             "draft_provenance": payload["draft_provenance"], "previous_map_id": payload.get("previous_map_id")}
+             "draft_provenance": payload["draft_provenance"], "previous_map_id": payload.get("previous_map_id"),
+             **({"research_owner": payload["research_owner"]} if payload.get("research_owner") else {})}
+    if payload.get("question"):
+        event["research_question"] = payload["question"]
     if payload.get("country"):
         event["country"] = payload["country"]
     ids = [a["id"] for a in payload["source"]]
@@ -156,9 +196,10 @@ def publish_map(db, payload, draft: Draft, provenance: dict):
     for pred in sorted(draft.predictions, key=depth):
         forecast_id = uid()
         details = pred.model_dump(exclude={"key", "parent"})
+        probability, methodology = payload["estimates"][pred.key]
         db.add(Forecast(id=forecast_id, map_id=map_id, parent_id=by_key.get(pred.parent), issued_at=issued,
                         deadline=issued + timedelta(days=pred.horizon_days), domain=pred.domain,
-                        original={**details, "provenance": provenance, "estimate": "uncalibrated_model"}))
+                        original={**details, "provenance": provenance, "estimate": "uncalibrated_heuristic", "probability": probability, "methodology": methodology}))
         db.flush()
         by_key[pred.key] = forecast_id
         query = " ".join([pred.title, *event["actors"], *event["regions"]])
@@ -240,8 +281,7 @@ def verify_article(db, payload):
         "verify",
         "Assess whether the article matches the forecasted action, actors, geography, and dates. "
         "Distinguish a discussion from materialized events. A possible resolution must be a resolution_candidate, "
-        "never a confirmed or refuted decision. Return a provisional probability only if material evidence "
-        "warrants it. Similarity and absence of news do not prove an outcome.",
+        "never a confirmed or refuted decision. Similarity and absence of news do not prove an outcome.",
         {"forecast": original, "issued_at": item.issued_at.isoformat(), "deadline": item.deadline.isoformat(),
          "probability": probability, "article": context(article)}, Verification,
     )
@@ -254,9 +294,12 @@ def verify_article(db, payload):
     db.flush()
     current = db.query(Revision).filter_by(forecast_id=item.id).order_by(Revision.created_at.desc()).first()
     current_probability = current.probability if current else original["probability"]
-    estimate = result.probability if current_probability == probability else None
-    if estimate is not None and not original["exclusive_group"] and abs(estimate - probability) >= 0.03:
-        if ((result.stance == "contradicts" and estimate < probability)
-                or (result.stance in {"supports", "partial"} and estimate > probability)):
-            db.add(Revision(forecast_id=item.id, evidence_id=evidence.id, probability=estimate,
-                            rationale=result.reasoning, provenance={**provenance, "estimate": "uncalibrated_model"}))
+    if result.stance in {"supports", "contradicts"} and not original["exclusive_group"]:
+        updated, method = estimate(
+            {article.id: article}, [article.id] if result.stance == "supports" else [],
+            [article.id] if result.stance == "contradicts" else [],
+            prior=current_probability, prior_basis="previous stored estimate",
+        )
+        if abs(updated - current_probability) >= 0.03:
+            db.add(Revision(forecast_id=item.id, evidence_id=evidence.id, probability=updated,
+                            rationale=result.reasoning, provenance={**provenance, "methodology": method}))

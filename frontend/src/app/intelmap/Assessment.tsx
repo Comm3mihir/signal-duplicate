@@ -100,6 +100,11 @@ export default function Assessment({ map, forecast, history, onReview, adminToke
     <h2 className="font-display text-lg text-paper">{initial.title}</h2>
     {!initial.title.endsWith("?") && <p>{forecastQuestion(item)}</p>}
     <ProbabilityBar forecast={item} />
+    {initial.methodology && <details><summary className="cursor-pointer text-paper">Likelihood methodology</summary>
+      <p>{initial.methodology.version} · {initial.methodology.uncertainty} uncertainty</p>
+      <p>Starting estimate {percent(initial.methodology.prior)} · {initial.methodology.prior_basis}</p>
+      <p>Evidence half-life {initial.methodology.half_life_days} days</p>
+    </details>}
     {item.joint_probability !== null && <p>Joint pathway estimate {percent(item.joint_probability)}</p>}
     <p>{label(item.verification_state)} · {initial.domain} · Deadline {day(item.deadline)} UTC</p>
     {item.last_evaluated_at && <p>Last evaluated {day(item.last_evaluated_at)} UTC</p>}

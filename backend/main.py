@@ -13,7 +13,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from backend.models.database import engine, init_db, SessionLocal
 from data.seed.seed_data import populate_seed_data
-from backend.api import organisations, signals, risks, transformation, chat, intelligence, intelmap, assistant
+from backend.api import organisations, signals, risks, transformation, chat, intelligence, intelmap, assistant, research
 from backend.research.world_intelligence import REFRESH_SECONDS, refresh
 from backend.intelmap.jobs import archive_articles, process_one
 
@@ -37,15 +37,15 @@ async def refresh_forever():
         await asyncio.sleep(REFRESH_SECONDS)
 
 
-def process_local_job():
+def process_queued_job():
     with SessionLocal() as db:
         process_one(db)
 
 
-async def local_jobs_forever():
+async def jobs_forever():
     while True:
         try:
-            await asyncio.to_thread(process_local_job)
+            await asyncio.to_thread(process_queued_job)
         except Exception:
             logging.getLogger(__name__).exception("IntelMap job failed")
         await asyncio.sleep(3)
@@ -65,8 +65,8 @@ async def lifespan(app: FastAPI):
     if not PRODUCTION:
         if os.getenv("SIGNAL_AUTO_REFRESH", "1") == "1":
             workers.append(asyncio.create_task(refresh_forever()))
-        if os.getenv("SIGNAL_LOCAL_WORKER", "1") == "1":
-            workers.append(asyncio.create_task(local_jobs_forever()))
+    if os.getenv("SIGNAL_WORKER_ENABLED", os.getenv("SIGNAL_LOCAL_WORKER", "1")) == "1" and (not PRODUCTION or engine.dialect.name == "postgresql"):
+        workers.append(asyncio.create_task(jobs_forever()))
     try:
         yield
     finally:
@@ -93,8 +93,8 @@ if not cors:
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[origin.strip() for origin in cors.split(",") if origin.strip()],
-    allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Research-Session"],
 )
 
 # Include API Routers
@@ -106,6 +106,7 @@ app.include_router(chat.router)
 app.include_router(intelligence.router)
 app.include_router(intelmap.router)
 app.include_router(assistant.router)
+app.include_router(research.router)
 
 @app.get("/")
 def root():

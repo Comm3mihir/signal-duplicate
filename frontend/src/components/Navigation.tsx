@@ -19,7 +19,7 @@ export default function Navigation() {
 
   const navItems = [
     { href: "/", label: "OVERVIEW" },
-    { href: "/signals", label: "OSINT INGESTION" },
+    { href: "/signals", label: "INGESTION" },
     { href: "/intelmap", label: "INTELMAP" },
     { href: "/chat", label: "ASSISTANT" },
   ];

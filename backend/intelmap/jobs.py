@@ -3,7 +3,7 @@ from datetime import timedelta
 from sqlalchemy import and_, or_, update
 from sqlalchemy.exc import IntegrityError
 
-from backend.intelmap.analysis import candidate_forecasts, context, fingerprint, generation_step, historical_candidates, unique_article_key, verify_article
+from backend.intelmap.analysis import candidate_forecasts, context, fingerprint, generation_step, historical_candidates, relevant_excerpt, terms, unique_article_key, verify_article
 from backend.intelmap.embeddings import enabled, store_embedding
 from backend.intelmap.gateway import CapacityUnavailable
 from backend.intelmap.models import Article, Evidence, Forecast, Job, now, uid
@@ -50,13 +50,22 @@ def queue_matches(db, article):
 
 
 def queue_generation(db, articles: list[Article], previous_map_id: str | None = None,
-                     briefing: dict | None = None, country: dict | None = None) -> Job:
-    source = sorted((context(article) for article in articles), key=lambda a: a["id"])
+                     briefing: dict | None = None, country: dict | None = None,
+                     research_owner: str | None = None, question: str | None = None) -> Job:
+    topic = terms(question or " ".join(article.data["title"] for article in articles))
+    source = []
+    for article in sorted(articles, key=lambda row: row.id):
+        record = context(article)
+        if article.data.get("provenance") == "research":
+            record["excerpt"] = relevant_excerpt(article.data.get("content", ""), topic, limit=700)
+        source.append(record)
     ids = [article["id"] for article in source]
     map_id = (fingerprint("intelmap:regenerate", previous_map_id, ids)
               if previous_map_id else fingerprint("intelmap:briefing:v1" if briefing else "intelmap:v1", ids))[:32]
     if country:
         map_id = fingerprint("intelmap:country:v1", country["code"], ids)[:32]
+    if research_owner:
+        map_id = fingerprint("intelmap:research:v1", research_owner, previous_map_id, ids, question)[:32]
     key = fingerprint("generate", map_id)
     job = db.get(Job, key)
     if job:
@@ -73,6 +82,7 @@ def queue_generation(db, articles: list[Article], previous_map_id: str | None = 
         related = [context(article) for article in evidence[:6]]
     add_once(db, Job(id=key, kind="generate", priority=10, payload={
         "stage": "event", "map_id": map_id, "source": source, "previous_map_id": previous_map_id,
+        **({"research_owner": research_owner, "question": question} if research_owner else {}),
         "precedents": historical_candidates(db, source), "followup": related,
         **({"briefing": briefing} if briefing else {}), **({"country": country} if country else {}),
     }))
@@ -144,7 +154,8 @@ def process_one(db):
         item = db.get(Job, job_id)
         delay = min(3600, 30 * 2 ** min(item.attempts, 7))
         db.execute(update(Job).where(Job.id == job_id, Job.lease == lease).values(
-            state="queued", ready_at=now() + timedelta(seconds=delay), lease=None, error=str(exc),
+            state="failed" if item.attempts >= 6 else "queued", ready_at=now() + timedelta(seconds=delay), lease=None,
+            error="Gemini capacity is unavailable. Retry when the provider quota or connection recovers.",
         ))
         db.commit()
     except Exception:
@@ -153,7 +164,7 @@ def process_one(db):
         db.execute(update(Job).where(Job.id == job_id, Job.lease == lease).values(
             state="failed" if item.attempts >= 5 else "queued",
             ready_at=now() + timedelta(seconds=30 * 2 ** min(item.attempts, 7)),
-            lease=None, error="Analysis could not be completed. See backend logs.",
+            lease=None, error="Analysis did not complete. Retry the request if it fails after the automatic attempts.",
         ))
         db.commit()
         raise

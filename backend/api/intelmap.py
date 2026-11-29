@@ -1,3 +1,4 @@
+from backend.api.research import public_source, session_owner, visible_owner
 import logging
 import os
 import secrets
@@ -32,6 +33,7 @@ class ManualEvent(StrictModel):
 
 class Generate(StrictModel):
     article_ids: list[str] = Field(default_factory=list, max_length=8)
+    question: str | None = Field(default=None, min_length=8, max_length=400)
     signal_id: str | None = Field(default=None, max_length=50)
     article_url: HttpUrl | None = None
     manual: ManualEvent | None = None
@@ -39,7 +41,8 @@ class Generate(StrictModel):
 
     @model_validator(mode="after")
     def one_input(self):
-        if sum(bool(value) for value in (self.article_ids, self.signal_id, self.article_url, self.manual, self.previous_map_id)) != 1:
+        count = sum(bool(value) for value in (self.article_ids, self.signal_id, self.article_url, self.manual, self.previous_map_id))
+        if count != 1 and not (count == 0 and self.question):
             raise ValueError("Choose exactly one source, article cluster, or previous map.")
         return self
 
@@ -83,7 +86,7 @@ def forecast_view(db, forecast):
         "probability": probability, "joint_probability": joint_probability, "issued_at": aware(forecast.issued_at),
         "deadline": aware(forecast.deadline), "status": status, "verification_state": verification_state,
         "last_evaluated_at": aware(resolution.created_at) if resolution else aware(last_check.ready_at) if last_check else None, "truth_value": resolution.truth_value if resolution else None,
-        "evidence": [{"id": row.id, "article": db.get(Article, row.article_id).data,
+        "evidence": [{"id": row.id, "article": public_source(db.get(Article, row.article_id)),
                       "stance": row.stance, "reasoning": row.reasoning, "at": aware(row.created_at)} for row in evidence],
         "revisions": [{"id": row.id, "probability": row.probability, "rationale": row.rationale, "at": aware(row.created_at),
                        "evidence_id": row.evidence_id, **row.provenance} for row in revisions],
@@ -94,16 +97,19 @@ def forecast_view(db, forecast):
 
 
 @router.get("/catalog")
-def catalog(db: Session = Depends(get_db)):
+def catalog(request: Request, db: Session = Depends(get_db)):
+    owner = session_owner(request)
+    maps = db.query(IntelMap).filter((IntelMap.event["research_owner"].as_string().is_(None)) | (IntelMap.event["research_owner"].as_string() == owner))
+    jobs = db.query(Job).filter((Job.payload["research_owner"].as_string().is_(None)) | (Job.payload["research_owner"].as_string() == owner))
     snapshot = read_record(db, "snapshot", {})
     return {"events": [{"id": item["id"], "articles": item["articles"]} for item in snapshot.get("events", [])[:150]],
-            "history": [article.data for article in db.query(Article).order_by(Article.published_at.desc()).limit(200)],
+            "history": [article.data for article in db.query(Article).filter(Article.data["research_owner"].as_string().is_(None)).order_by(Article.published_at.desc()).limit(200)],
             "maps": [{"id": item.id, "title": item.event["title"], "created_at": aware(item.created_at), "previous_map_id": item.event.get("previous_map_id")}
-                     for item in db.query(IntelMap).order_by(IntelMap.created_at.desc()).limit(100)],
+                     for item in maps.order_by(IntelMap.created_at.desc()).limit(100)],
             "jobs": [{"id": job.id, "map_id": job.payload["map_id"], "state": job.state,
                       "stage": job.payload["stage"], "error": job.error, "ready_at": aware(job.ready_at),
                       "title": job.payload["source"][0]["title"]}
-                     for job in db.query(Job).filter(Job.kind == "generate", Job.state != "complete")
+                     for job in jobs.filter(Job.kind == "generate", Job.state != "complete")
                      .order_by(Job.created_at.desc()).limit(30)]}
 
 
@@ -114,10 +120,11 @@ def generate(req: Generate, request: Request, db: Session = Depends(ai_db)):
     if not providers("prediction"):
         raise HTTPException(503, "The hosted forecasting provider is not configured on Render.")
     throttle(db, "forecast", 12, request=request)
+    owner = session_owner(request)
     previous = None
     if req.previous_map_id:
         previous = db.get(IntelMap, req.previous_map_id)
-        if previous is None:
+        if previous is None or not visible_owner(previous.event.get("research_owner"), owner):
             raise HTTPException(404, "The previous IntelMap could not be found.")
         articles = [db.get(Article, key) for key in previous.article_ids]
     elif req.signal_id:
@@ -152,6 +159,15 @@ def generate(req: Generate, request: Request, db: Session = Depends(ai_db)):
                     "published_at": (timestamp or now()).isoformat(), "date_is_retrieval_time": not timestamp,
                     "provenance": "retrieved_url", "topics": [], "regions": []}
             articles = [stored_input(db, data)]
+    elif req.question and not req.article_ids:
+        if not owner:
+            raise HTTPException(400, "A browser research session is required.")
+        key = fingerprint("private-question", owner, req.question)[:32]
+        data = {"id": key, "title": req.question[:180], "excerpt": req.question,
+                "url": "", "publisher": "User research question", "published_at": now().isoformat(),
+                "regions": [], "topics": [], "provenance": "research_question", "research_owner": owner,
+                "date_is_retrieval_time": True}
+        articles = [stored_input(db, data)]
     else:
         ids = set(req.article_ids)
         if len(ids) != len(req.article_ids) or any(len(article_id) > 32 for article_id in ids):
@@ -162,29 +178,64 @@ def generate(req: Generate, request: Request, db: Session = Depends(ai_db)):
             articles = db.query(Article).filter(Article.id.in_(ids)).all()
         if len(articles) != len(ids):
             raise HTTPException(404, "An article is unavailable in SIGNAL.")
+    if any(not visible_owner(row.data.get("research_owner"), owner) or row.data.get("removed") for row in articles):
+        raise HTTPException(404, "A source is unavailable in this session.")
+    private = bool(req.question or any(row.data.get("research_owner") for row in articles)
+                   or (previous and previous.event.get("research_owner")))
+    if private and not owner:
+        raise HTTPException(400, "A browser research session is required.")
     try:
-        job = queue_generation(db, articles, previous.id if previous else None)
+        job = queue_generation(db, articles, previous.id if previous else None,
+                               research_owner=owner if private else None,
+                               question=req.question or (previous.event.get("research_question") if previous else None))
     except CapacityUnavailable as exc:
         raise HTTPException(429, str(exc)) from exc
     return {"job_id": job.id, "map_id": job.payload["map_id"], "state": job.state}
 
 
+@router.get("/jobs/{job_id}")
+def job_status(job_id: str, request: Request, db: Session = Depends(get_db)):
+    job = db.get(Job, job_id)
+    if not job or job.kind != "generate" or not visible_owner(job.payload.get("research_owner"), session_owner(request)):
+        raise HTTPException(404, "Generation request unavailable.")
+    return {"id": job.id, "map_id": job.payload["map_id"], "state": job.state,
+            "stage": job.payload["stage"], "error": job.error}
+
+
+@router.post("/jobs/{job_id}/retry")
+def retry_job(job_id: str, request: Request, db: Session = Depends(ai_db)):
+    job_status(job_id, request, db)
+    throttle(db, "forecast", 12, request=request)
+    job = db.query(Job).filter_by(id=job_id).with_for_update().one()
+    if job.state != "failed":
+        raise HTTPException(409, "Only failed jobs can be retried.")
+    if db.query(Job).filter(Job.kind == "generate", Job.state.in_(("queued", "running"))).count() >= 20:
+        raise HTTPException(429, "Generation queue is full. Try again later.")
+    job.state, job.attempts, job.error, job.ready_at = "queued", 0, None, now()
+    db.commit()
+    return job_status(job_id, request, db)
+
+
 @router.get("/maps/{map_id}")
-def map_details(map_id: str, db: Session = Depends(get_db)):
+def map_details(map_id: str, request: Request, db: Session = Depends(get_db)):
     item = db.get(IntelMap, map_id)
-    if not item:
+    owner = session_owner(request)
+    if not item or not visible_owner(item.event.get("research_owner"), owner):
         raise HTTPException(404, "The map is not published yet.")
     forecasts = db.query(Forecast).filter_by(map_id=map_id).order_by(Forecast.parent_id.is_not(None), Forecast.id).all()
-    successors = [row.id for row in db.query(IntelMap).filter(IntelMap.event["previous_map_id"].as_string() == map_id)]
-    return {"id": item.id, "event": item.event, "previous_map_id": item.event.get("previous_map_id"),
+    successors = [row.id for row in db.query(IntelMap).filter(IntelMap.event["previous_map_id"].as_string() == map_id) if visible_owner(row.event.get("research_owner"), owner)]
+    return {"id": item.id, "event": {key: value for key, value in item.event.items() if key != "research_owner"}, "previous_map_id": item.event.get("previous_map_id"),
             "next_map_ids": successors, "created_at": aware(item.created_at),
-            "articles": [db.get(Article, item_id).data for item_id in item.article_ids],
+            "articles": [public_source(db.get(Article, item_id)) for item_id in item.article_ids],
             "forecasts": [forecast_view(db, forecast) for forecast in forecasts]}
 
 
 @router.get("/track")
-def track(db: Session = Depends(get_db)):
-    forecasts = (db.query(Forecast).outerjoin(Resolution, Resolution.forecast_id == Forecast.id)
+def track(request: Request, db: Session = Depends(get_db)):
+    owner = session_owner(request)
+    forecasts = (db.query(Forecast).join(IntelMap).filter(
+        (IntelMap.event["research_owner"].as_string().is_(None)) | (IntelMap.event["research_owner"].as_string() == owner)
+    ).outerjoin(Resolution, Resolution.forecast_id == Forecast.id)
                  .order_by(case((Resolution.forecast_id.is_(None) & (Forecast.deadline > now()), 0), else_=1),
                            Forecast.deadline.desc()).limit(150).all())
     return [forecast_view(db, row) for row in forecasts]
@@ -257,6 +308,7 @@ def resolve(forecast_id: str, req: AnalystReview, db: Session = Depends(admin_db
         if not req.criteria_verified:
             raise HTTPException(422, "Verify the original criteria and timeframe before recording a binary outcome.")
         if (not article or not article.data.get("url") or article.data.get("provenance") == "manual"
+                or article.data.get("research_owner")
                 or article.data.get("date_is_retrieval_time")
                 or not aware(forecast.issued_at) <= aware(article.published_at) <= now()):
             raise HTTPException(422, "A confirmed or refuted outcome needs a post-issuance archived source.")

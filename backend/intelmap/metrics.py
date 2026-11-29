@@ -2,7 +2,7 @@ from collections import defaultdict
 from datetime import timedelta
 from statistics import mean
 
-from backend.intelmap.models import Forecast, Resolution, Revision, now
+from backend.intelmap.models import Forecast, IntelMap, Resolution, Revision, now
 
 
 def aware(value):
@@ -33,7 +33,7 @@ def statistics(rows):
 
 
 def evaluate(db):
-    forecasts = db.query(Forecast).all()
+    forecasts = db.query(Forecast).join(IntelMap).filter(IntelMap.event["research_owner"].as_string().is_(None)).all()
     resolutions = {r.forecast_id: r for r in db.query(Resolution)}
     revisions = defaultdict(list)
     for revision in db.query(Revision).order_by(Revision.created_at):

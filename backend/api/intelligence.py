@@ -69,7 +69,7 @@ def find_article(db, article_id):
                 if archived:
                     return {**archived.data, "thumbnail_url": article.get("thumbnail_url") or archived.data.get("thumbnail_url")}
                 return article
-    if archived:
+    if archived and not archived.data.get("research_owner"):
         return archived.data
     raise HTTPException(404, "Article unavailable.")
 
@@ -200,3 +200,10 @@ def generate_country_analysis(country_code: str, request: Request, db: Session =
     except CapacityUnavailable as exc:
         raise HTTPException(429, str(exc)) from exc
     return job_view(job)
+
+
+@router.get("/country-heatmap")
+def country_heatmap(db: Session = Depends(get_db)):
+    from backend.research.heatmap import heatmap
+
+    return heatmap(read_record(db, "snapshot", {}))

@@ -5,6 +5,24 @@ import { useRouter } from "next/navigation";
 import { signalApi } from "@/lib/signal-api";
 import { coordinates, height, outline, regionTransform, shapes, width, worldPath, type Country } from "@/lib/country-map";
 
+const heatStops = ["#670e1f", "#c6333d", "#d78337", "#d2b852", "#508f57", "#125339"];
+type Heat = { score: number; sources: number };
+
+function heatColor(score?: number) {
+  if (score === undefined) return "#46505a";
+  const anchors = [-100, -70, -35, 0, 45, 100];
+  const bounded = Math.max(-100, Math.min(100, score));
+  const index = Math.max(0, anchors.slice(1).findIndex(stop => bounded <= stop));
+  const fraction = (bounded - anchors[index]) / (anchors[index + 1] - anchors[index]);
+  const first = heatStops[index], second = heatStops[index + 1];
+  const channels = [1, 3, 5].map(offset => {
+    const start = parseInt(first.slice(offset, offset + 2), 16);
+    const end = parseInt(second.slice(offset, offset + 2), 16);
+    return Math.round(start + (end - start) * fraction);
+  });
+  return `rgb(${channels.join(",")})`;
+}
+
 const boundaries = shapes.map(shape => ({ shape, path: worldPath(shape) || undefined, area: worldPath.area(shape) }));
 
 export default function WorldIntelligenceMap() {
@@ -12,6 +30,8 @@ export default function WorldIntelligenceMap() {
   const [countries, setCountries] = useState<Country[]>([]);
   const [selected, setSelected] = useState<Country | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
+  const [heat, setHeat] = useState<Record<string, Heat>>({});
+  const [zoom, setZoom] = useState(1);
   const [error, setError] = useState("");
   const [selectedCode, setSelectedCode] = useState("");
   const region = selected?.region;
@@ -39,10 +59,20 @@ export default function WorldIntelligenceMap() {
     return () => controller.abort();
   }, []);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    const refresh = () => signalApi<{ countries: Record<string, Heat> }>("/api/intelligence/country-heatmap", { signal: controller.signal })
+      .then(result => { if (!controller.signal.aborted) setHeat(result.countries); }).catch(() => {});
+    refresh();
+    const timer = setInterval(refresh, 120000);
+    return () => { controller.abort(); clearInterval(timer); };
+  }, []);
+
   function select(country: Country) {
     if (region === country.region) {
       router.push(`/intelligence/country/${country.code}`);
     } else {
+      setZoom(1);
       setSelected(country);
       setSelectedCode(country.code);
       setHovered(null);
@@ -50,6 +80,7 @@ export default function WorldIntelligenceMap() {
   }
 
   function reset() {
+    setZoom(1);
     setSelected(null);
     setSelectedCode("");
     setHovered(null);
@@ -66,11 +97,11 @@ export default function WorldIntelligenceMap() {
       role: "button",
       "aria-label": country.name,
       "aria-pressed": selected?.code === country.code,
-      onMouseEnter: () => setHovered(country.name),
+      onMouseEnter: () => setHovered(`${country.name} · ${heat[country.code] ? `Score ${heat[country.code].score} (${heat[country.code].sources} reports)` : "Insufficient data"}`),
       onMouseLeave: () => setHovered(null),
-      onFocus: () => setHovered(country.name),
+      onFocus: () => setHovered(`${country.name} · ${heat[country.code] ? `Score ${heat[country.code].score} (${heat[country.code].sources} reports)` : "Insufficient data"}`),
       onBlur: () => setHovered(null),
-      onClick: () => select(country),
+      onClick: (event: React.MouseEvent<SVGElement>) => { event.stopPropagation(); select(country); },
       onKeyDown: (event: React.KeyboardEvent<SVGElement>) => {
         if (event.key === "Enter" || event.key === " ") { event.preventDefault(); select(country); }
       },
@@ -85,27 +116,38 @@ export default function WorldIntelligenceMap() {
       </div>
       {region && <button type="button" className="btn btn-ghost" onClick={reset}>Reset view</button>}
     </div>
-    <div className="relative mt-3 overflow-hidden border border-line bg-ink">
-      <svg viewBox={`0 0 ${width} ${height}`} className="block w-full" aria-label={region || "World map"}>
+    <div className="relative mx-auto mt-3 max-w-[760px] overflow-hidden border border-line bg-ink">
+      <div className="absolute right-2 top-2 z-10 flex gap-1">
+        <button className="btn btn-ghost bg-panel" type="button" aria-label="Zoom in" onClick={() => setZoom(value => Math.min(2, value + .25))}>+</button>
+        <button className="btn btn-ghost bg-panel" type="button" aria-label="Zoom out" onClick={() => setZoom(value => Math.max(.75, value - .25))}>−</button>
+      </div>
+      <svg viewBox={`0 0 ${width} ${height}`} className="block w-full" aria-label={region || "World map"} onClick={reset}>
         <g className="transition-transform duration-700 ease-in-out motion-reduce:transition-none"
-          style={{ transform: camera }}>
+          style={{ transform: `translate(${width * (1 - zoom) / 2}px, ${height * (1 - zoom) / 2}px) scale(${zoom}) ${camera}` }}>
           {boundaries.map(({ shape, path }, index) => {
             const country = byShape.get(shape);
             const active = !!country && (!region || country.region === region);
             return <path key={index} d={path} vectorEffect="non-scaling-stroke"
-              className={active ? `cursor-pointer stroke-line stroke-[0.65] transition-colors hover:fill-signal focus:fill-signal ${country.code === selected?.code ? "fill-signal" : "fill-[#394553]"}` :
+              fill={active ? heatColor(heat[country.code]?.score) : undefined}
+              className={active ? `cursor-pointer outline-none stroke-line stroke-[0.65] transition-colors hover:stroke-paper focus-visible:stroke-paper focus-visible:stroke-2 ${country.code === selected?.code ? "!stroke-signal !stroke-2" : ""}` :
                 "fill-panel stroke-line stroke-[0.45]"} {...(active ? handlers(country) : {})}>
               {active && <title>{country.name}</title>}
             </path>;
           })}
           {markers.map(({ country, shape, x, y }) =>
             <circle key={country.code} cx={x} cy={y} r={region ? 1.6 : 2.4} vectorEffect="non-scaling-stroke"
-              className={`cursor-pointer stroke-ink stroke-1 hover:fill-signal focus:fill-signal ${country.code === selected?.code ? "fill-signal" : "fill-paper-dim"}`}
-              {...(!shape ? handlers(country) : { onMouseEnter: () => setHovered(country.name), onMouseLeave: () => setHovered(null),
-                onClick: () => select(country), "aria-hidden": true })}><title>{country.name}</title></circle>)}
+              fill={heatColor(heat[country.code]?.score)}
+              className={`cursor-pointer outline-none stroke-ink stroke-1 hover:stroke-paper focus-visible:stroke-paper ${country.code === selected?.code ? "!stroke-signal !stroke-2" : ""}`}
+              {...(!shape ? handlers(country) : { onMouseEnter: () => setHovered(`${country.name} · ${heat[country.code] ? `Score ${heat[country.code].score} (${heat[country.code].sources} reports)` : "Insufficient data"}`), onMouseLeave: () => setHovered(null),
+                onClick: (event: React.MouseEvent<SVGElement>) => { event.stopPropagation(); select(country); }, "aria-hidden": true })}><title>{country.name}</title></circle>)}
         </g>
       </svg>
       {hovered && <span role="status" className="pointer-events-none absolute bottom-2 left-2 border border-line bg-panel px-2 py-1 font-mono text-xs text-paper">{hovered}</span>}
+    </div>
+    <div className="mx-auto mt-2 flex max-w-[760px] flex-wrap items-center gap-2 text-xs text-paper-dim">
+      <span>Critical</span><span className="h-2 w-24" style={{ background: `linear-gradient(to right,${heatStops.map((color, index) => `${color} ${[0, 15, 32.5, 50, 72.5, 100][index]}%`).join(",")})` }} />
+      <span>Positive</span><span className="ml-2 h-2 w-2 bg-[#46505a]" /><span>Insufficient data</span>
+      <span title="Weighted direction and severity of recent feed coverage. Coverage and publisher mix affect the result.">Net Geopolitical Entropy Score · Heuristic</span>
     </div>
     {error ? <p role="alert" className="mt-3 text-alert">{error}</p> : <div className="mt-3 flex flex-wrap items-end gap-2">
       <label className="min-w-0 max-w-full text-sm text-paper-dim">Country

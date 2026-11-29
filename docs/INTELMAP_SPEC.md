@@ -74,3 +74,39 @@ budget. Public routes have no analyst credential dependency. Administration and 
 operations retain their separate credentials. No database alteration is needed for an
 initialized deployment. Tests exercise country source matching, anonymous country chat and
 follow-up state, safeguarded administration, bounded requests, and country forecast publication.
+
+## Research, calculation and publication
+
+The queue leases and persists five resumable stages. Gemini extracts the event, drafts
+scenarios and challenges their evidence. The application then calculates likelihoods
+and publishes the map. Requests that repeatedly fail stop after bounded retries.
+The requester can retry the same failed job. Existing saved maps and probability revisions
+remain readable.
+
+SFE version `sfe-1` uses a neutral 0.5 heuristic prior in the absence of a vetted historical
+base-rate dataset. The calculation accepts an explicitly supplied prior for future use.
+It deduplicates sources by content fingerprint, weights a distinct source by provenance
+and a 30-day evidence half-life, and multiplies or divides prior odds by 1 plus that
+weight for supporting or contradictory evidence. A research question alone has zero
+evidence weight. The model records the prior, evidence weights, normalization, version
+and uncertainty with each new forecast. It normalizes complete mutually exclusive sibling
+sets to 100% and caps other mutually exclusive groups only if they exceed 100%.
+Child estimates are conditional on their parent. The result is heuristic and uncalibrated.
+Public reports can trigger timestamped evidence updates. Human resolution and Brier scoring
+still require objectively resolvable outcomes. Automatic single-event updates are disabled
+for linked probability groups to preserve their totals.
+
+Private URL, PDF, DOCX, XLSX and UTF-8 uploads use the existing article storage and a
+random browser-tab session capability. The API stores its hash and scopes sources,
+jobs, maps and new chats to that session. Content retrieval is bounded, lexically ranked
+against titles and excerpts, and validated against stored sources. Uploaded documents
+never enter the public feed, historical precedents, or public forecast metrics.
+Removing a source clears its stored extract and excludes it from new research selection.
+Existing private analysis and chat can retain earlier quotations. Scanned PDFs require OCR
+before upload. Workbook extraction reads displayed cached values within sheet and row limits.
+
+The world map score is a heuristic measure of recent publisher coverage. Direction and
+severity cues in headlines and excerpts are weighted by publisher and a three-day
+half-life, with duplicate headlines counted once. Scores shrink toward neutral when
+coverage is thin. Country association can include multiple countries mentioned by the
+same report. Gaps, uneven coverage and keyword ambiguity affect the result.

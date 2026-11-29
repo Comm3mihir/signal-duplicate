@@ -29,7 +29,7 @@ def snapshot(*articles):
 def draft(source):
     return {"predictions": [
         {"key": key, "parent": parent, "title": title, "domain": "trade", "scenario": scenario,
-         "probability": 0.45, "horizon_days": 15, "reasoning": "The notified proposal starts a formal review.",
+         "horizon_days": 15, "reasoning": "The notified proposal starts a formal review.",
          "assumptions": ["Public consultation proceeds."], "alternatives": ["The timetable is postponed."],
          "weaknesses": ["No final notice has been published."],
          "confirm_if": "The ministry publishes a dated notice that implements the forecasted action.",
@@ -75,8 +75,7 @@ def test_forecast_lifecycle_and_provider_failover(monkeypatch, tmp_path):
             result = draft(source["id"])
         else:
             assert model == "Verification"
-            result = {"stance": "supports", "reasoning": "The ministry released a dated draft with the reported change.",
-                      "probability": 0.60}
+            result = {"stance": "supports", "reasoning": "The ministry released a dated draft with the reported change."}
         return json.dumps(result), 100, 50, provider.model
 
     monkeypatch.setattr(gateway, "request", fake_request)
@@ -95,7 +94,7 @@ def test_forecast_lifecycle_and_provider_failover(monkeypatch, tmp_path):
     job = response.json()
     assert client.post("/api/intelmap/generate", json={"article_ids": [source["id"]]}).json() == job
     with session() as db:
-        for _ in range(3):
+        for _ in range(5):
             assert process_one(db)
         assert db.get(Job, job["job_id"]).state == "complete"
         assert db.query(Inference).filter_by(status="http_429").count()
@@ -120,9 +119,10 @@ def test_forecast_lifecycle_and_provider_failover(monkeypatch, tmp_path):
             if not process_one(db):
                 break
         assert db.query(Revision).filter_by(forecast_id=root["id"]).count() == 1
-        assert db.get(Forecast, root["id"]).original["probability"] == 0.45
+        assert db.get(Forecast, root["id"]).original["probability"] == root["original"]["probability"]
     revised = next(item for item in client.get(path).json()["forecasts"] if item["id"] == root["id"])
-    assert revised["probability"] == 0.60
+    assert revised["probability"] > root["probability"]
+    assert root["original"]["methodology"]["version"] == "sfe-1"
     assert revised["truth_value"] is None
     assert revised["status"] == "supporting_evidence"
 
@@ -206,7 +206,7 @@ def test_article_briefing_and_map_survive_snapshot_rotation(monkeypatch, tmp_pat
     assert queued.status_code == 202
     assert client.post(path + "/intelmap").json() == queued.json()
     with session() as db:
-        for _ in range(3):
+        for _ in range(5):
             assert process_one(db)
     job = client.get(path + "/intelmap").json()
     assert job["state"] == "complete"

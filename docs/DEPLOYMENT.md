@@ -92,3 +92,20 @@ per index per refresh, reuses the persisted snapshot for at least ten minutes, a
 previous successful quote as stale if a refresh fails. The scheduled workflow refreshes every
 15 minutes. Check the ticker from Render after deploying, and confirm that feed access and
 display are permitted for your deployment. [Yahoo Finance data coverage](https://help.yahoo.com/kb/SLN2310.html)
+
+## Research and IntelMap queue update
+
+Deploy the backend first so CORS accepts `X-Research-Session` and the new research routes
+are available. The Render FastAPI process now drains the leased IntelMap queue while awake.
+`SIGNAL_WORKER_ENABLED` defaults to `1` and falls back to the existing `SIGNAL_LOCAL_WORKER`
+setting if unset. If that older setting is `0` on Render, set `SIGNAL_WORKER_ENABLED=1`.
+The existing authenticated scheduler remains useful for waking a sleeping free instance
+and refreshing feeds without an open browser. The database advisory lock coordinates
+the hosted worker and optional scheduler.
+
+Keep the working PostgreSQL connection, Gemini credentials, provider and quota settings
+on Render. Existing database tables support this release without a schema migration.
+After Render is live, deploy Vercel using the same existing API origin. Verify a CORS
+preflight, upload an expendable document, submit an IntelMap, and follow its job through
+completion. Research requests reuse the database-backed limits. `SIGNAL_RESEARCH_PER_HOUR`
+overrides the global research ingestion rate, and the existing per-client override applies.

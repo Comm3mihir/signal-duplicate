@@ -32,7 +32,6 @@ class Prediction(StrictModel):
     title: str = Field(min_length=8, max_length=200)
     domain: Literal["policy", "trade", "technology", "finance", "energy", "diplomacy", "security", "other"]
     scenario: Literal["consequence", "alternative"]
-    probability: float = Field(gt=0, lt=1, allow_inf_nan=False)
     horizon_days: int = Field(ge=1, le=180)
     reasoning: str = Field(min_length=12, max_length=1000)
     assumptions: list[str] = Field(min_length=1, max_length=5)
@@ -44,6 +43,7 @@ class Prediction(StrictModel):
     contradict_ids: list[str] = Field(max_length=8)
     precedent_ids: list[str] = Field(max_length=5)
     exclusive_group: str | None
+    exhaustive: bool = False
 
 
 class Draft(StrictModel):
@@ -59,7 +59,6 @@ class Draft(StrictModel):
             raise ValueError("Generate three to five first-order forecasts")
         if not any(item.scenario == "alternative" for item in roots):
             raise ValueError("Include at least one first-order alternative scenario")
-        groups = {}
         titles = set()
         for item in self.predictions:
             if item.confirm_if.casefold() == item.refute_if.casefold():
@@ -77,18 +76,12 @@ class Draft(StrictModel):
                 ancestor = parent
             if set(item.support_ids) & set(item.contradict_ids):
                 raise ValueError("Citations cannot be simultaneously supporting and contradictory")
-            if item.exclusive_group:
-                group = (item.parent, item.exclusive_group)
-                groups[group] = groups.get(group, 0) + item.probability
-        if any(total > 1.000000001 for total in groups.values()):
-            raise ValueError("A mutually exclusive group exceeds 100%")
         return self
 
 
 class Verification(StrictModel):
     stance: Literal["irrelevant", "supports", "contradicts", "partial", "resolution_candidate"]
     reasoning: str = Field(min_length=10, max_length=700)
-    probability: float | None = Field(ge=0.01, le=0.99, allow_inf_nan=False)
 
 
 class AnalystReview(StrictModel):

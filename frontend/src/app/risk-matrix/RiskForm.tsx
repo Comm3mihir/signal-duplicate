@@ -69,7 +69,7 @@ export default function RiskForm({ onSaved }: { onSaved: (risk: any) => void }) 
       {error && <p role="alert" className="mt-2 text-alert">{error}</p>}
       {!signals && !error && <p role="status" className="mt-3 text-paper-dim">Loading saved signals…</p>}
       {signals?.length === 0 && <p className="mt-3 text-paper-dim">
-        Save a signal first. <Link className="text-signal underline" href="/signals">Open OSINT Ingestion</Link>
+        Save a signal first. <Link className="text-signal underline" href="/signals">Open Ingestion</Link>
       </p>}
       {!!signals?.length && <form onSubmit={submit} className="mt-4 grid gap-3 text-sm text-paper-dim">
         <label>

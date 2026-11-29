@@ -1,5 +1,6 @@
 "use client";
 
+import ResearchWorkspace from "@/components/ResearchWorkspace";
 import Link from "next/link";
 import { AdminCredential, useAdminControls } from "@/components/AdminControls";
 import { apiUrl } from "@/lib/api-url";
@@ -111,12 +112,14 @@ export default function SignalsPage() {
           INTELLIGENCE COLLECTION
         </div>
         <h1 className="font-display font-bold text-2xl text-paper">
-          OSINT Intelligence Collection &amp; Dynamic Ingestion
+          Intelligence Ingestion
         </h1>
         <p className="font-sans text-[13px] text-paper-dim mt-1">
           Browse recorded geopolitical developments and their sources.
         </p>
       </div>
+
+      <ResearchWorkspace />
 
       {admin.enabled && <div className="grid grid-cols-1 lg:grid-cols-2 gap-7 items-start">
         {/* Dynamic Ingestion Form */}
